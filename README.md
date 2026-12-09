@@ -31,7 +31,7 @@ bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Haus-Inst
 > aktuellen Commits (funktioniert sofort, kein Cache):
 >
 > ```bash
-> bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Haus-Install-Plan/<COMMIT-SHA>/install/hausbauplan.sh)"
+> bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Haus-Install-Plan/6401e65fbd10d28db35d3b02718ed687670b72b2/install/hausbauplan.sh)"
 > ```
 
 Das Skript erstellt selbstständig einen LXC (nächste freie CT-ID, Debian 13,
