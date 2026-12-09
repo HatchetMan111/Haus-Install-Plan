@@ -9,6 +9,8 @@ Export als Obsidian-Markdown-Paket (1 Datei je Objekt, mit `[[Links]]`).
 Frontend: **React + Vite** · Backend: **Python/FastAPI + SQLite**
 · Web-UI: **http://<LXC-IP>:8145** · Basis: Debian 13 LXC (unprivilegiert, 2 vCPU / 2 GB / 8 GB)
 
+> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.0.0** · Lizenz MIT (siehe §6)
+
 > Hintergrund: Kein vorhandenes Tool dokumentiert Verdrahtung, Sicherungskasten oder
 > Schalter-Positionen. HausBauPlan schließt genau diese Lücke und ist bewusst als
 > **Doku-Werkzeug** gebaut (kein 3D, keine Simulation) – gedacht für den Rundgang
@@ -21,7 +23,7 @@ Frontend: **React + Vite** · Backend: **Python/FastAPI + SQLite**
 ## 1. Installation (Einzeiler auf dem Proxmox-Host)
 
 ```bash
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HausBauPlanServer/main/install/hausbauplan.sh)"
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Haus-Install-Plan/main/install/hausbauplan.sh)"
 ```
 
 > **CDN-Hinweis:** GitHub Raw kann nach einem Push einige Minuten veraltet sein.
@@ -29,7 +31,7 @@ bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HausBauPl
 > aktuellen Commits (funktioniert sofort, kein Cache):
 >
 > ```bash
-> bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HausBauPlanServer/<COMMIT-SHA>/install/hausbauplan.sh)"
+> bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Haus-Install-Plan/<COMMIT-SHA>/install/hausbauplan.sh)"
 > ```
 
 Das Skript erstellt selbstständig einen LXC (nächste freie CT-ID, Debian 13,
@@ -143,7 +145,7 @@ HA-Entity- und Foto-Bezug) · Leitungen (`runs`, Polylines) · Fotos (`photos`).
 
 ```bash
 # Update (Code + Build; DB + Uploads bleiben erhalten)
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HausBauPlanServer/main/install/hausbauplan.sh)" -- --update
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Haus-Install-Plan/main/install/hausbauplan.sh)" -- --update
 
 # Status inkl. URL
 bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --status

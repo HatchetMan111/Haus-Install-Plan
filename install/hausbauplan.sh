@@ -9,7 +9,7 @@
 #  Frontend: React/Vite · Backend: Python/FastAPI · Web-UI: Port 8145
 #
 #  Einzeiler:
-#    bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HausBauPlanServer/main/install/hausbauplan.sh)"
+#    bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Haus-Install-Plan/main/install/hausbauplan.sh)"
 #
 #  Optionen:
 #    --id <CTID>       Container-ID (Standard: nächste freie ID)
@@ -28,11 +28,11 @@ set -Eeuo pipefail
 # ----------------------------------------------------------------- Variablen
 APP_ID="hausbauplan"
 CT_HOSTNAME="hausbauplan"
-REPO_RAW="https://raw.githubusercontent.com/HatchetMan111/HausBauPlanServer"
-REPO_URL="https://github.com/HatchetMan111/HausBauPlanServer"
+REPO_RAW="https://raw.githubusercontent.com/HatchetMan111/Haus-Install-Plan"
+REPO_URL="https://github.com/HatchetMan111/Haus-Install-Plan"
 BRANCH="main"
 WEB_PORT=8145
-ONE_LINER='bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HausBauPlanServer/main/install/hausbauplan.sh)"'
+ONE_LINER='bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/Haus-Install-Plan/main/install/hausbauplan.sh)"'
 
 DEFAULT_CORES=2
 DEFAULT_MEMORY=2048
@@ -74,7 +74,7 @@ fetch_inner_script() {
     case "$attempt" in
       1) url="$url_base?cb=$(date +%s)-$$" ;;
       2)
-        sha_url="$(curl -fsSL --max-time 20 "https://api.github.com/repos/HatchetMan111/HausBauPlanServer/commits/$BRANCH" 2>/dev/null \
+        sha_url="$(curl -fsSL --max-time 20 "https://api.github.com/repos/HatchetMan111/Haus-Install-Plan/commits/$BRANCH" 2>/dev/null \
           | grep -o '"sha": *"[0-9a-f]\{40\}"' | head -n1 | grep -o '[0-9a-f]\{40\}' || true)"
         if [ -n "$sha_url" ]; then
           url="$REPO_RAW/$sha_url/deploy/inner.sh"

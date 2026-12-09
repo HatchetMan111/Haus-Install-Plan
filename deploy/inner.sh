@@ -7,7 +7,7 @@ set -Eeuo pipefail
 
 PORT="${PORT:-8145}"
 APP_DIR="${APP_DIR:-/opt/hausbauplan}"
-REPO_URL="${REPO_URL:-https://github.com/HatchetMan111/HausBauPlanServer}"
+REPO_URL="${REPO_URL:-https://github.com/HatchetMan111/Haus-Install-Plan}"
 BRANCH="${BRANCH:-main}"
 NODE_VERSION="${NODE_VERSION:-22.11.0}"
 LOG=/var/log/hausbauplan.log
