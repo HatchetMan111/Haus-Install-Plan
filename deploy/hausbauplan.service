@@ -1,0 +1,21 @@
+[Unit]
+Description=HausBauPlan (FastAPI + React, lokal)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/hausbauplan/backend
+Environment=HAUSBAUPLAN_APP_DIR=/opt/hausbauplan
+Environment=HAUSBAUPLAN_DATA_DIR=/opt/hausbauplan/data
+Environment=HAUSBAUPLAN_DB=/opt/hausbauplan/data/hausbauplan.db
+Environment=HAUSBAUPLAN_PORT=8146
+ExecStart=/opt/hausbauplan/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8146
+Restart=always
+RestartSec=3
+StandardOutput=append:/var/log/hausbauplan.log
+StandardError=append:/var/log/hausbauplan.log
+
+[Install]
+WantedBy=multi-user.target

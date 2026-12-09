@@ -1,0 +1,605 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api, j, num, today } from './api.js'
+import PointForm from './PointForm.jsx'
+import PlanView from './PlanView.jsx'
+
+const TABS = [
+  ['start', '🏠 Übersicht'], ['plan', '🗺️ Plan'], ['verteiler', '⚡ Verteiler'],
+  ['punkte', '🔌 Installationen'], ['raeume', '🚪 Räume'], ['rundgang', '📋 Rundgang'],
+  ['notfall', '🚨 Notfall & Suche'], ['daten', '💾 Daten & Export'],
+]
+
+export default function App() {
+  const [tab, setTab] = useState('start')
+  const [data, setData] = useState({ levels: [], rooms: [], boards: [], circuits: [], points: [], runs: [], meta: null, stats: null, settings: {} })
+  const [err, setErr] = useState('')
+  const [msg, setMsg] = useState('')
+  const [editingPoint, setEditingPoint] = useState(null) // Punkt-Objekt oder {neu:true, preset}
+  const [pointFilter, setPointFilter] = useState({})
+
+  const reload = useCallback(async () => {
+    try {
+      const [levels, rooms, boards, circuits, points, runs, meta, stats, settings] = await Promise.all([
+        api.get('/api/levels'), api.get('/api/rooms'), api.get('/api/boards'), api.get('/api/circuits'),
+        api.get('/api/points'), api.get('/api/runs'), api.get('/api/meta'), api.get('/api/stats'), api.get('/api/settings'),
+      ])
+      setData({ levels, rooms, boards, circuits, points, runs, meta, stats, settings })
+      setErr('')
+    } catch (e) { setErr(e.message) }
+  }, [])
+  useEffect(() => { reload() }, [reload])
+
+  const flash = (m) => { setMsg(m); setTimeout(() => setMsg(''), 4000) }
+  const openPoint = (p) => setEditingPoint(p)
+  const jumpPoints = (filter) => { setPointFilter(filter); setTab('punkte') }
+
+  if (err && !data.levels.length) {
+    return <div style={{ padding: 24 }}><div className="msg err">Backend nicht erreichbar: {err}<br /><span className="muted">API läuft? (HAUSBAUPLAN_PORT, Default 8146)</span></div></div>
+  }
+
+  return (
+    <div>
+      <header className="app">
+        <h1>🏠 HausBauPlan</h1>
+        <div className="sub">{data.settings?.hausname || 'Mein Haus'} · Bau- &amp; Elektro-Doku · lokal</div>
+        <nav className="tabs">
+          {TABS.map(([k, label]) => (
+            <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
+          ))}
+        </nav>
+      </header>
+      <main>
+        {msg && <div className="msg ok">{msg}</div>}
+        {err && <div className="msg err">{err}</div>}
+        {tab === 'start' && <StartTab data={data} reload={reload} flash={flash} jumpPoints={jumpPoints} setTab={setTab} />}
+        {tab === 'plan' && <PlanView {...data} reload={reload} openPoint={openPoint} key={data.levels.length + ':' + data.rooms.length + ':' + data.points.length} />}
+        {tab === 'verteiler' && <BoardsTab data={data} reload={reload} flash={flash} openPoint={openPoint} />}
+        {tab === 'punkte' && <PointsTab data={data} filter={pointFilter} setFilter={setPointFilter} openPoint={openPoint} flash={flash} />}
+        {tab === 'raeume' && <RoomsTab data={data} reload={reload} flash={flash} />}
+        {tab === 'rundgang' && <WalkTab data={data} openPoint={openPoint} />}
+        {tab === 'notfall' && <EmergencyTab data={data} openPoint={openPoint} setTab={setTab} />}
+        {tab === 'daten' && <DataTab data={data} reload={reload} flash={flash} />}
+      </main>
+
+      {editingPoint && (
+        <div className="scrim" onClick={() => setEditingPoint(null)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <h3>{editingPoint.id ? 'Installation bearbeiten' : 'Neue Installation'}</h3>
+            <p className="muted">{editingPoint.id ? `#${editingPoint.id} · ${data.meta?.types?.[editingPoint.type]?.label || editingPoint.type}` : 'Punkt anlegen (auch ohne Plan-Position möglich)'}</p>
+            <PointForm
+              initial={editingPoint.id ? editingPoint : editingPoint.preset}
+              rooms={data.rooms} levels={data.levels} circuits={data.circuits} boards={data.boards} meta={data.meta}
+              onCancel={() => setEditingPoint(null)}
+              onDelete={editingPoint.id ? async () => {
+                if (!confirm('Installation wirklich löschen?')) return
+                await api.del(`/api/points/${editingPoint.id}`); setEditingPoint(null); reload(); flash('Gelöscht.')
+              } : null}
+              onSave={async (body) => {
+                if (editingPoint.id) await api.put(`/api/points/${editingPoint.id}`, body)
+                else await api.post('/api/points', body)
+                setEditingPoint(null); reload(); flash('Gespeichert.')
+              }} />
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ Übersicht
+function StartTab({ data, reload, flash, jumpPoints, setTab }) {
+  const s = data.stats
+  if (!s) return <p className="muted">Lade …</p>
+  const empty = s.levels === 0
+  return (
+    <div>
+      {empty && (
+        <div className="card empty">
+          <div className="big">🏗️</div>
+          <p><strong>Noch keine Doku angelegt.</strong><br />Starte mit einer Beispiel-Etage oder zeichne/importiere deinen Grundriss.</p>
+          <div className="row" style={{ justifyContent: 'center' }}>
+            <button className="btn primary" onClick={async () => { const r = await api.post('/api/demo'); reload(); flash(r.hinweis || 'Demo angelegt.') }}>Beispiel-Haus laden</button>
+            <button className="btn" onClick={() => setTab('daten')}>Grundriss importieren</button>
+            <button className="btn" onClick={() => setTab('plan')}>Etage selbst zeichnen</button>
+          </div>
+        </div>
+      )}
+      <div className="grid">
+        {[['Etagen', s.levels], ['Räume', s.rooms], ['Verteiler', s.boards], ['Stromkreise', s.circuits], ['Installationen', s.points], ['Leitungen', s.runs], ['Fotos', s.photos]]
+          .map(([lbl, n]) => <div className="tile" key={lbl}><div className="num">{n}</div><div className="lbl">{lbl}</div></div>)}
+      </div>
+
+      <h2>⚠ Offene Baustellen</h2>
+      <div className="grid">
+        <button className="tile warn_tile" onClick={() => jumpPoints({ ohneKreis: true })}>
+          <div className="num" style={{ color: '#fbbf24' }}>{s.offen.ohne_stromkreis}</div>
+          <div className="lbl">Elektro-Punkte ohne Stromkreis</div>
+        </button>
+        <button className="tile" onClick={() => jumpPoints({ ohneFoto: true })}>
+          <div className="num">{s.offen.ohne_foto}</div><div className="lbl">Punkte ohne Foto</div>
+        </button>
+        <button className="tile" onClick={() => jumpPoints({ unverifiziert: true })}>
+          <div className="num">{s.offen.unverifiziert}</div><div className="lbl">Punkte nie „gesehen“ markiert</div>
+        </button>
+      </div>
+
+      {!empty && <ActionCards data={data} setTab={setTab} />}
+
+      <h2>Zuletzt erfasst</h2>
+      <div className="card">
+        {s.zuletzt.length === 0 ? <p className="muted">Noch nichts erfasst.</p> : (
+          <table><tbody>{s.zuletzt.map((p) => (
+            <tr key={p.id}><td>{data.meta?.types?.[p.type]?.symbol} {p.label || data.meta?.types?.[p.type]?.label}</td>
+              <td className="muted">{p.room_name || ''}</td><td className="muted">{(p.updated_at || '').slice(0, 16)}</td></tr>
+          ))}</tbody></table>)}
+      </div>
+    </div>
+  )
+}
+
+function ActionCards({ data, setTab }) {
+  return (
+    <>
+      <h2>Verteiler</h2>
+      {data.boards.map((b) => {
+        const cs = data.circuits.filter((c) => c.board_id === b.id)
+        return (
+          <div className="card" key={b.id}>
+            <div className="row spread"><strong>⚡ {b.name}</strong><span className="muted">{cs.length} Stromkreise</span></div>
+            {b.position_note && <p className="muted" style={{ margin: '4px 0' }}>{b.position_note}</p>}
+            <div className="row">{cs.map((c) => <span className="chip" key={c.id} style={{ background: '#f59e0b' }}>{c.label}</span>)}</div>
+          </div>
+        )
+      })}
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="btn" onClick={() => setTab('rundgang')}>📋 Rundgang starten</button>
+        <button className="btn" onClick={() => setTab('notfall')}>🚨 Notfall-Infos</button>
+        <button className="btn" onClick={() => setTab('plan')}>🗺️ Zum Plan</button>
+      </div>
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ Verteiler
+function BoardsTab({ data, reload, flash, openPoint }) {
+  const [openCircuit, setOpenCircuit] = useState(null)
+  const [boardForm, setBoardForm] = useState(null)
+  const [circuitForm, setCircuitForm] = useState(null)
+  const roomName = (id) => data.rooms.find((r) => r.id === id)?.name || ''
+
+  const saveBoard = async (b) => { boardForm?.id ? await api.put(`/api/boards/${boardForm.id}`, b) : await api.post('/api/boards', b); setBoardForm(null); reload(); flash('Verteiler gespeichert.') }
+  const saveCircuit = async (b) => { circuitForm?.id ? await api.put(`/api/circuits/${circuitForm.id}`, b) : await api.post('/api/circuits', b); setCircuitForm(null); reload(); flash('Stromkreis gespeichert.') }
+
+  return (
+    <div>
+      <div className="row spread"><h2 style={{ margin: 0 }}>⚡ Verteiler &amp; Stromkreise</h2>
+        <button className="btn small primary" onClick={() => setBoardForm({})}>+ Verteiler</button></div>
+      {data.boards.length === 0 && <p className="muted">Noch keine Verteiler angelegt – z. B. „Hauptverteiler EG“ im Flur.</p>}
+      {data.boards.map((b) => {
+        const cs = data.circuits.filter((c) => c.board_id === b.id)
+        return (
+          <div className="card" key={b.id}>
+            <div className="row spread">
+              <strong>⚡ {b.name}</strong>
+              <span className="row">
+                <button className="btn small" onClick={() => setBoardForm(b)}>Bearbeiten</button>
+                <button className="btn small primary" onClick={() => setCircuitForm({ board_id: b.id })}>+ Stromkreis</button>
+              </span>
+            </div>
+            <p className="muted" style={{ margin: '6px 0' }}>
+              {roomName(b.room_id) && `Standort: ${roomName(b.room_id)}`}
+              {b.position_note && ` · ${b.position_note}`}
+              {b.incoming && ` · Zuleitung: ${b.incoming}`}
+            </p>
+            <table>
+              <thead><tr><th>Kreis</th><th>FI</th><th>LS</th><th>Phase</th><th>Kabel</th><th>Punkte</th><th /></tr></thead>
+              <tbody>
+                {cs.map((c) => (
+                  <tr key={c.id} className="clickable" onClick={() => setOpenCircuit(openCircuit === c.id ? null : c.id)}>
+                    <td><strong>{c.label}</strong>{c.consumers_note && <div className="muted">{c.consumers_note}</div>}</td>
+                    <td>{c.fi_ref || '–'}</td><td>{c.ls_typ || '–'}</td><td>{c.phase || '–'}</td><td>{c.cable || '–'}</td>
+                    <td>{c.point_count ?? data.points.filter((p) => p.circuit_id === c.id).length}</td>
+                    <td><button className="btn small" onClick={(e) => { e.stopPropagation(); setCircuitForm(c) }}>✏️</button></td>
+                  </tr>
+                ))}
+                {cs.length === 0 && <tr><td colSpan={7} className="muted">Keine Stromkreise – mit „+ Stromkreis“ anlegen (z. B. B10 EG Licht).</td></tr>}
+              </tbody>
+            </table>
+            {openCircuit && (
+              <div style={{ marginTop: 10 }}>
+                {data.points.filter((p) => p.circuit_id === openCircuit).map((p) => (
+                  <div className="row" key={p.id} style={{ marginBottom: 4 }}>
+                    <span className="chip" style={{ background: data.meta?.categories?.[p.category]?.farbe }}>{data.meta?.types?.[p.type]?.symbol} {data.meta?.types?.[p.type]?.label}</span>
+                    <button className="btn small" onClick={() => openPoint(p)}>{p.label || data.meta?.types?.[p.type]?.label} ({roomName(p.room_id)})</button>
+                  </div>
+                ))}
+                {data.points.filter((p) => p.circuit_id === openCircuit).length === 0 && <p className="muted">An diesem Kreis hängt noch kein Punkt – Punkte im Plan oder in der Liste zuweisen.</p>}
+              </div>
+            )}
+          </div>
+        )
+      })}
+      {boardForm && <BoardForm initial={boardForm} data={data} onSave={saveBoard} onCancel={() => setBoardForm(null)}
+        onDelete={boardForm.id ? async () => { if (confirm('Verteiler löschen? Stromkreise bleiben ohne Verteiler.')) { await api.del(`/api/boards/${boardForm.id}`); setBoardForm(null); reload() } } : null} />}
+      {circuitForm && <CircuitForm initial={circuitForm} data={data} onSave={saveCircuit} onCancel={() => setCircuitForm(null)}
+        onDelete={circuitForm.id ? async () => { if (confirm('Stromkreis löschen? Punkte verlieren die Zuordnung.')) { await api.del(`/api/circuits/${circuitForm.id}`); setCircuitForm(null); reload() } } : null} />}
+    </div>
+  )
+}
+
+function BoardForm({ initial, data, onSave, onCancel, onDelete }) {
+  const [f, setF] = useState({ name: '', room_id: '', level_id: '', position_note: '', incoming: '', ha_device_id: '', notizen: '', ...initial })
+  const set = (k, v) => setF({ ...f, [k]: v })
+  return <FormCard title={initial.id ? 'Verteiler bearbeiten' : 'Neuer Verteiler'} onCancel={onCancel}>
+    <Field label="Name *"><input value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="Hauptverteiler EG" /></Field>
+    <div className="fieldgrid">
+      <Field label="Etage"><Select value={f.level_id} onChange={(v) => set('level_id', v)} options={data.levels} /></Field>
+      <Field label="Raum"><Select value={f.room_id} onChange={(v) => set('room_id', v)} options={data.rooms} /></Field>
+      <Field label="Standort-Notiz"><input value={f.position_note || ''} onChange={(e) => set('position_note', e.target.value)} placeholder="Flur, rechte Wand" /></Field>
+      <Field label="Zuleitung / FI-Vorlage"><input value={f.incoming || ''} onChange={(e) => set('incoming', e.target.value)} placeholder="FI EG 30 mA" /></Field>
+    </div>
+    <Field label="Notizen"><textarea value={f.notizen || ''} onChange={(e) => set('notizen', e.target.value)} /></Field>
+    <FormButtons onSave={() => onSave({ ...f, room_id: emptyNull(f.room_id), level_id: emptyNull(f.level_id) })} onCancel={onCancel} onDelete={onDelete} />
+  </FormCard>
+}
+
+function CircuitForm({ initial, data, onSave, onCancel, onDelete }) {
+  const [f, setF] = useState({ label: '', board_id: '', fi_ref: '', ls_typ: '', pole: '1-polig', phase: 'L1', cable: 'NYM-J 3x1,5', consumers_note: '', notizen: '', ...initial })
+  const set = (k, v) => setF({ ...f, [k]: v })
+  return <FormCard title={initial.id ? 'Stromkreis bearbeiten' : 'Neuer Stromkreis'} onCancel={onCancel}>
+    <div className="fieldgrid">
+      <Field label="Bezeichnung *"><input value={f.label} onChange={(e) => set('label', e.target.value)} placeholder="B10 EG Licht" /></Field>
+      <Field label="Verteiler"><Select value={f.board_id} onChange={(v) => set('board_id', v)} options={data.boards} /></Field>
+      <Field label="FI-Gruppe"><input value={f.fi_ref || ''} onChange={(e) => set('fi_ref', e.target.value)} placeholder="FI EG" /></Field>
+      <Field label="LS-Typ"><input value={f.ls_typ || ''} onChange={(e) => set('ls_typ', e.target.value)} placeholder="B16" /></Field>
+      <Field label="Polig"><select value={f.pole} onChange={(e) => set('pole', e.target.value)}><option>1-polig</option><option>2-polig</option><option>3-polig</option></select></Field>
+      <Field label="Phase"><select value={f.phase} onChange={(e) => set('phase', e.target.value)}><option>L1</option><option>L2</option><option>L3</option><option>L1-L3</option></select></Field>
+      <Field label="Kabel"><input value={f.cable || ''} onChange={(e) => set('cable', e.target.value)} placeholder="NYM-J 5x2,5" /></Field>
+      <Field label="Verbraucher-Hinweis"><input value={f.consumers_note || ''} onChange={(e) => set('consumers_note', e.target.value)} placeholder="Herd, Wallbox …" /></Field>
+    </div>
+    <Field label="Notizen"><textarea value={f.notizen || ''} onChange={(e) => set('notizen', e.target.value)} /></Field>
+    <FormButtons onSave={() => onSave({ ...f, board_id: emptyNull(f.board_id) })} onCancel={onCancel} onDelete={onDelete} />
+  </FormCard>
+}
+
+// ------------------------------------------------------------------ Installationen
+function PointsTab({ data, filter, setFilter, openPoint, flash }) {
+  const [q, setQ] = useState('')
+  const types = data.meta?.types || {}
+  const filtered = useMemo(() => data.points.filter((p) => {
+    if (filter.kategorie && p.category !== filter.kategorie) return false
+    if (filter.typ && p.type !== filter.typ) return false
+    if (filter.raum && String(p.room_id) !== String(filter.raum)) return false
+    if (filter.kreis && String(p.circuit_id) !== String(filter.kreis)) return false
+    if (filter.status && p.status !== filter.status) return false
+    if (filter.ohneKreis && !(p.category === 'elektro' && !p.circuit_id && p.type !== 'board')) return false
+    if (filter.unverifiziert && p.verified_at) return false
+    if (q && !(p.label || '').toLowerCase().includes(q.toLowerCase()) && !(p.ha_entity_id || '').toLowerCase().includes(q.toLowerCase())) return false
+    return true
+  }), [data.points, filter, q])
+
+  const set = (k, v) => setFilter({ ...filter, [k]: v })
+  return (
+    <div>
+      <div className="row spread">
+        <h2 style={{ margin: 0 }}>🔌 Installationen ({filtered.length})</h2>
+        <button className="btn small primary" onClick={() => openPoint({ preset: { type: 'switch', verified_at: '' } })}>+ Neuer Punkt</button>
+      </div>
+      <div className="toolbar" style={{ marginTop: 10 }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Suche (Name, Entity-ID …)" style={{ maxWidth: 240 }} />
+        <select value={filter.kategorie || ''} onChange={(e) => set('kategorie', e.target.value)} style={{ width: 150 }}>
+          <option value="">Alle Kategorien</option>
+          {Object.entries(data.meta?.categories || {}).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+        </select>
+        <select value={filter.raum || ''} onChange={(e) => set('raum', e.target.value)} style={{ width: 170 }}>
+          <option value="">Alle Räume</option>
+          {data.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </select>
+        <select value={filter.kreis || ''} onChange={(e) => set('kreis', e.target.value)} style={{ width: 190 }}>
+          <option value="">Alle Stromkreise</option>
+          {data.circuits.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+        </select>
+        <label style={{ margin: 0 }}><input type="checkbox" checked={!!filter.ohneKreis} onChange={(e) => set('ohneKreis', e.target.checked)} /> nur ohne Kreis</label>
+        <label style={{ margin: 0 }}><input type="checkbox" checked={!!filter.unverifiziert} onChange={(e) => set('unverifiziert', e.target.checked)} /> nur unverifiziert</label>
+        {(filter.ohneKreis || filter.unverifiziert || filter.raum || filter.kreis || filter.kategorie) &&
+          <button className="btn small" onClick={() => setFilter({})}>Filter zurücksetzen</button>}
+      </div>
+      <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
+        <table>
+          <thead><tr><th /><th>Name / Typ</th><th>Raum</th><th>Stromkreis</th><th>HA-Entity</th><th>Status</th></tr></thead>
+          <tbody>
+            {filtered.map((p) => (
+              <tr key={p.id} className="clickable" onClick={() => openPoint(p)}>
+                <td><span className="chip" style={{ background: data.meta?.categories?.[p.category]?.farbe }}>{types[p.type]?.symbol || '•'}</span></td>
+                <td><strong>{p.label || types[p.type]?.label}</strong><div className="muted">{types[p.type]?.label}{p.variant ? ` · ${p.variant}` : ''}{p.mount_height_m != null ? ` · ${num(p.mount_height_m)} m hoch` : ''}</div></td>
+                <td>{p.room_name || '–'}<div className="muted">{p.level_name}</div></td>
+                <td>{p.circuit_label ? <span className="chip plain">{p.circuit_label}</span>
+                  : (p.category === 'elektro' ? <span className="chip warn">⚠ ohne Kreis</span> : <span className="muted">–</span>)}</td>
+                <td><code style={{ fontSize: '.82rem' }}>{p.ha_entity_id || ''}</code></td>
+                <td>{p.status === 'planned' ? <span className="chip plain">geplant</span> : p.status === 'removed' ? <span className="chip warn">entfernt</span> : <span className="muted">vorhanden</span>}
+                  <div className="muted">{p.verified_at ? `gesehen ${p.verified_at}` : 'nicht verifiziert'}</div></td>
+              </tr>
+            ))}
+            {filtered.length === 0 && <tr><td colSpan={6} className="muted">Keine Punkte für diese Filter.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted">Tipp: Punkte ohne Plan-Position legst du per Rundgang an; mit Position im Plan ({'🗺️'}) per Klick.</p>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ Räume
+function RoomsTab({ data, reload, flash }) {
+  const [form, setForm] = useState(null)
+  const save = async (body) => {
+    form?.id ? await api.put(`/api/rooms/${form.id}`, body) : await api.post('/api/rooms', body)
+    setForm(null); reload(); flash('Raum gespeichert.')
+  }
+  return (
+    <div>
+      <div className="row spread"><h2 style={{ margin: 0 }}>🚪 Räume ({data.rooms.length})</h2>
+        <button className="btn small primary" onClick={() => setForm({})}>+ Raum</button></div>
+      <p className="muted">Im Zeichenmodus kannst du die Rechteck-Geometrie (x/y/Breite/Höhe in m) hier fein einstellen; im Plan ({'🗺️'}) lassen sich Räume auch ziehen.</p>
+      {data.rooms.map((r) => {
+        const rect = j(r.rect_json, null)
+        const cnt = data.points.filter((p) => p.room_id === r.id).length
+        return (
+          <div className="card row spread" key={r.id}>
+            <div>
+              <strong>{r.icon ? r.icon + ' ' : ''}{r.name}</strong>
+              <div className="muted">
+                {data.levels.find((l) => l.id === r.level_id)?.name || 'keine Etage'}
+                {r.area_m2 ? ` · ${num(r.area_m2)} m²` : ''} · {cnt} Installationen
+                {r.ha_area_id ? ` · HA-Area: ${r.ha_area_id}` : ''}
+                {rect ? ` · rect ${num(rect.x, 1)}/${num(rect.y, 1)} ${num(rect.w, 1)}×${num(rect.h, 1)} m` : ''}
+              </div>
+            </div>
+            <button className="btn small" onClick={() => setForm(r)}>Bearbeiten</button>
+          </div>
+        )
+      })}
+      {form && <RoomForm initial={form} data={data} onSave={save} onCancel={() => setForm(null)}
+        onDelete={form.id ? async () => { if (confirm('Raum löschen? Punkte bleiben ohne Raum.')) { await api.del(`/api/rooms/${form.id}`); setForm(null); reload() } } : null} />}
+    </div>
+  )
+}
+
+function RoomForm({ initial, data, onSave, onCancel, onDelete }) {
+  const rect0 = j(initial.rect_json, { x: 0, y: 0, w: '', h: '' })
+  const [f, setF] = useState({ name: '', level_id: '', ha_area_id: '', icon: '', area_m2: '', notizen: '', rect_json: initial.rect_json || '', polygon_json: initial.polygon_json || '', ...initial })
+  const [rect, setRect] = useState({ x: rect0.x ?? 0, y: rect0.y ?? 0, w: rect0.w ?? '', h: rect0.h ?? '' })
+  const set = (k, v) => setF({ ...f, [k]: v })
+  const setR = (k, v) => setRect({ ...rect, [k]: v })
+  return <FormCard title={initial.id ? 'Raum bearbeiten' : 'Neuer Raum'} onCancel={onCancel}>
+    <div className="fieldgrid">
+      <Field label="Name *"><input value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="Wohnen" /></Field>
+      <Field label="Etage"><Select value={f.level_id} onChange={(v) => set('level_id', v)} options={data.levels} /></Field>
+      <Field label="HA-Area-ID"><input value={f.ha_area_id || ''} onChange={(e) => set('ha_area_id', e.target.value)} placeholder="living_room" /></Field>
+      <Field label="Icon"><input value={f.icon || ''} onChange={(e) => set('icon', e.target.value)} placeholder="🛋️" /></Field>
+      <Field label="Fläche m² (leer = aus Rechteck)"><input type="number" step="0.1" value={f.area_m2 ?? ''} onChange={(e) => set('area_m2', e.target.value)} /></Field>
+    </div>
+    <h3 style={{ marginBottom: 2 }}>Geometrie (Zeichenmodus, Meter)</h3>
+    <div className="fieldgrid">
+      <Field label="x"><input type="number" step="0.1" value={rect.x} onChange={(e) => setR('x', e.target.value)} /></Field>
+      <Field label="y"><input type="number" step="0.1" value={rect.y} onChange={(e) => setR('y', e.target.value)} /></Field>
+      <Field label="Breite"><input type="number" step="0.1" value={rect.w} onChange={(e) => setR('w', e.target.value)} /></Field>
+      <Field label="Höhe"><input type="number" step="0.1" value={rect.h} onChange={(e) => setR('h', e.target.value)} /></Field>
+    </div>
+    {f.polygon_json && <p className="muted">Umriss (Bildmodus) ist gesetzt und bleibt erhalten.</p>}
+    <Field label="Notizen"><textarea value={f.notizen || ''} onChange={(e) => set('notizen', e.target.value)} /></Field>
+    <FormButtons onSave={() => {
+      const hasRect = rect.w !== '' && rect.h !== ''
+      onSave({
+        name: f.name, level_id: emptyNull(f.level_id), ha_area_id: f.ha_area_id || '', icon: f.icon || '',
+        area_m2: f.area_m2 === '' || f.area_m2 == null ? (hasRect ? Math.round(Number(rect.w) * Number(rect.h) * 100) / 100 : null) : Number(f.area_m2),
+        rect_json: hasRect ? JSON.stringify({ x: Number(rect.x || 0), y: Number(rect.y || 0), w: Number(rect.w), h: Number(rect.h) }) : (f.rect_json || null),
+        polygon_json: f.polygon_json || null, notizen: f.notizen || '',
+      })
+    }} onCancel={onCancel} onDelete={onDelete} />
+  </FormCard>
+}
+
+// ------------------------------------------------------------------ Rundgang
+function WalkTab({ data, openPoint }) {
+  const [roomId, setRoomId] = useState(data.rooms[0]?.id || '')
+  const room = data.rooms.find((r) => String(r.id) === String(roomId))
+  const types = data.meta?.types || {}
+  const roomPoints = room ? data.points.filter((p) => p.room_id === room.id) : []
+  return (
+    <div>
+      <h2>📋 Rundgang – Raum für Raum erfassen</h2>
+      <div className="card">
+        <label>Raum wählen</label>
+        <select value={roomId} onChange={(e) => setRoomId(e.target.value)} style={{ maxWidth: 320 }}>
+          {data.rooms.map((r) => <option key={r.id} value={r.id}>{r.name} ({data.levels.find((l) => l.id === r.level_id)?.name || ''})</option>)}
+        </select>
+        {!room && <p className="muted">Noch keine Räume – zuerst unter „Räume“ anlegen.</p>}
+        {room && (
+          <>
+            <p className="muted">Tippe ein Symbol an, wenn du es im Raum siehst – Foto &amp; Kreiszuordnung kommen im Formular. Verifiziert wird automatisch auf heute gesetzt (über „Heute“-Button prüfen).</p>
+            {Object.entries(data.meta?.categories || {}).map(([cat, cdef]) => (
+              <div key={cat} style={{ marginBottom: 8 }}>
+                <div className="muted" style={{ fontWeight: 600 }}>{cdef.label}</div>
+                <div className="palette" style={{ margin: '4px 0' }}>
+                  {Object.entries(cdef.types).map(([typ, tdef]) => (
+                    <button key={typ} onClick={() => openPoint({ preset: { type: typ, room_id: room.id, level_id: room.level_id, verified_at: today() } })}
+                      style={{ borderLeft: `4px solid ${cdef.farbe}` }}>＋ {tdef.symbol} {tdef.label}</button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+      {room && (
+        <div className="card">
+          <strong>Schon erfasst in „{room.name}“ ({roomPoints.length})</strong>
+          {roomPoints.map((p) => (
+            <div className="row" key={p.id} style={{ marginTop: 6 }}>
+              <span className="chip" style={{ background: data.meta?.categories?.[p.category]?.farbe }}>{types[p.type]?.symbol} {types[p.type]?.label}</span>
+              <span>{p.label || ''}</span>
+              <span className="muted">{p.circuit_label || (p.category === 'elektro' ? '⚠ ohne Kreis' : '')}</span>
+              <button className="btn small" onClick={() => openPoint(p)}>Bearbeiten</button>
+            </div>
+          ))}
+          {roomPoints.length === 0 && <p className="muted">Noch nichts in diesem Raum.</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ Notfall & Suche
+function EmergencyTab({ data, openPoint, setTab }) {
+  const [nf, setNf] = useState(null)
+  const [q, setQ] = useState('')
+  const [results, setResults] = useState(null)
+  useEffect(() => { api.get('/api/notfall').then(setNf).catch(() => {}) }, [])
+  useEffect(() => {
+    if (q.trim().length < 2) { setResults(null); return }
+    const t = setTimeout(() => api.get(`/api/suche?q=${encodeURIComponent(q)}`).then(setResults).catch(() => {}), 250)
+    return () => clearTimeout(t)
+  }, [q])
+
+  return (
+    <div>
+      <h2>🚨 Notfall – die wichtigsten Stellen</h2>
+      <p className="muted">Wasser abstellen, Verteiler, Heizung: hier findest du sie mit Raum &amp; Foto, ohne zu suchen.</p>
+      {(nf?.punkte || []).map((p) => (
+        <div className="card row spread" key={p.id}>
+          <div>
+            <strong>{data.meta?.types?.[p.type]?.symbol} {p.label || data.meta?.types?.[p.type]?.label}</strong>
+            <div className="muted">{data.meta?.types?.[p.type]?.label}{p.variant ? ` · ${p.variant}` : ''} · {p.room_name || ''} {p.level_name ? `(${p.level_name})` : ''}{p.verified_at ? ` · gesehen ${p.verified_at}` : ' · ⚠ nie verifiziert'}</div>
+            {p.notizen && <div className="muted">{p.notizen}</div>}
+          </div>
+          <button className="btn small" onClick={() => openPoint(data.points.find((x) => x.id === p.id) || p)}>Details &amp; Foto</button>
+        </div>
+      ))}
+      {(nf?.punkte || []).length === 0 && <div className="card"><p className="muted">Noch keine Notfall-Punkte (Absperrventil, Zähler, Heizung) erfasst. Lege sie im Rundgang an – Typ „Absperrventil“ mit Variante „Hauptabsperrung“.</p></div>}
+      <h3>Verteiler</h3>
+      {(nf?.verteiler || []).map((b) => (
+        <div className="card" key={b.id}><strong>⚡ {b.name}</strong>
+          <div className="muted">{b.position_note}{b.incoming ? ` · ${b.incoming}` : ''}</div></div>
+      ))}
+
+      <h2>🔎 Suche</h2>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="z. B. Herd, light.wohnen, B10 …" />
+      {results && (
+        <div className="card">
+          {results.punkte.map((p) => (
+            <div className="row" key={p.id} style={{ marginBottom: 6 }}>
+              <span className="chip plain">{data.meta?.types?.[p.type]?.label || p.type}</span>
+              <button className="btn small" onClick={() => { const full = data.points.find((x) => x.id === p.id); if (full) openPoint(full); else setTab('punkte') }}>{p.label || p.ha_entity_id || `Punkt #${p.id}`}</button>
+              <span className="muted">{p.room_name || ''}</span>
+            </div>
+          ))}
+          {results.raeume.map((r) => <div className="row" key={'r' + r.id} style={{ marginBottom: 6 }}><span className="chip plain">Raum</span><span>{r.name}</span><span className="muted">{r.ha_area_id}</span></div>)}
+          {results.verteiler.map((b) => <div className="row" key={'b' + b.id} style={{ marginBottom: 6 }}><span className="chip plain">Verteiler</span><span>{b.name}</span></div>)}
+          {results.kreise.map((c) => <div className="row" key={'c' + c.id} style={{ marginBottom: 6 }}><span className="chip plain">Stromkreis</span><span>{c.label}</span></div>)}
+          {results.punkte.length + results.raeume.length + results.verteiler.length + results.kreise.length === 0 && <p className="muted">Nichts gefunden für „{q}“.</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ Daten
+function DataTab({ data, reload, flash }) {
+  const [hausname, setHausname] = useState(data.settings?.hausname || '')
+  const [importResult, setImportResult] = useState('')
+  useEffect(() => { setHausname(data.settings?.hausname || '') }, [data.settings?.hausname])
+
+  const doImport = async (file) => {
+    if (!file) return
+    const fd = new FormData(); fd.append('file', file)
+    try {
+      const r = await api.upload('/api/import', fd)
+      setImportResult(`Importiert (${r.format}): ${r.levels} Etagen, ${r.rooms} Räume, ${r.points} Punkte${r.circuits != null ? `, ${r.circuits} Stromkreise` : ''}.`)
+      reload()
+    } catch (e) { setImportResult('⚠ ' + e.message) }
+  }
+
+  const link = (href, title, desc) => (
+    <a className="tile" href={href} style={{ textDecoration: 'none' }}>
+      <div style={{ fontSize: '1.3rem' }}>{title.split(' ')[0]}</div>
+      <strong>{title.slice(title.indexOf(' ') + 1)}</strong>
+      <div className="lbl">{desc}</div>
+    </a>
+  )
+
+  return (
+    <div>
+      <h2>💾 Exporte</h2>
+      <div className="grid">
+        {link('/api/export/obsidian.zip', '🔗 Obsidian-Paket (ZIP)', 'HausDoku/: 1 .md je Objekt, [[Wikilinks]], Fotos, Plan-Bilder')}
+        {link('/api/export/hausbauplan.json', '🧱 hausbauplan.json', 'Vollständiger Datenbestand (Wieder-Import möglich)')}
+        {link('/api/export/ha-house3d.json', '🏠 ha-house3d.json', 'Grundriss fürs 3D-Puppenhaus (Räume + Lichter)')}
+        {link('/api/export/stromkreise.csv', '⚡ stromkreise.csv', 'Verteilerliste als Tabelle (Excel)')}
+        {link('/api/export/installationen.csv', '🔌 installationen.csv', 'Alle Punkte als Tabelle (Excel)')}
+      </div>
+      <p className="muted">Obsidian-Tipp: ZIP entpacken und den Ordner <code>HausDoku/</code> in deinen Vault ziehen – [[Links]] und <code>![[Bilder]]</code> funktionieren dort direkt.</p>
+
+      <h2>📥 Import</h2>
+      <div className="card">
+        <p className="muted" style={{ marginTop: 0 }}>Erkannte Formate: <strong>hausbauplan.json</strong> (eigener Export) und <strong>ha-house3d-Pläne</strong> (levels/rooms/lights, z. B. aus Sweet Home 3D konvertiert). Import legt neue Datensätze an, nichts wird überschrieben.</p>
+        <input type="file" accept=".json,application/json" onChange={(e) => doImport(e.target.files?.[0])} />
+        {importResult && <div className="msg info" style={{ marginTop: 10 }}>{importResult}</div>}
+      </div>
+
+      <h2>⚙️ Einstellungen</h2>
+      <div className="card">
+        <label>Hausname</label>
+        <div className="row">
+          <input value={hausname} onChange={(e) => setHausname(e.target.value)} style={{ maxWidth: 300 }} />
+          <button className="btn small primary" onClick={async () => { await api.put('/api/settings', { hausname }); reload(); flash('Gespeichert.') }}>Speichern</button>
+        </div>
+        <label>Home-Assistant Basis-URL (nur Doku, kein Live-Abgleich in v1)</label>
+        <input defaultValue={data.settings?.ha_basis_url || ''} placeholder="http://homeassistant:8123"
+          onBlur={async (e) => { await api.put('/api/settings', { ha_basis_url: e.target.value }); flash('Gespeichert.') }} />
+      </div>
+
+      {data.stats?.levels === 0 && (
+        <div className="card">
+          <strong>Erste Schritte</strong>
+          <div className="row" style={{ marginTop: 8 }}>
+            <button className="btn primary" onClick={async () => { const r = await api.post('/api/demo'); reload(); flash(r.hinweis || 'Demo angelegt.') }}>Beispiel-Haus laden</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ Kleinigkeiten
+const emptyNull = (v) => (v === '' || v === null || v === undefined ? null : Number(v))
+
+function Field({ label, children }) {
+  return <div><label>{label}</label>{children}</div>
+}
+function Select({ value, onChange, options }) {
+  return (
+    <select value={value ?? ''} onChange={(e) => onChange(e.target.value)}>
+      <option value="">– keiner –</option>
+      {options.map((o) => <option key={o.id} value={o.id}>{o.name || o.label}</option>)}
+    </select>
+  )
+}
+function FormCard({ title, children, onCancel }) {
+  return (
+    <div className="card" style={{ borderColor: 'var(--amber)' }}>
+      <div className="row spread"><h3 style={{ margin: 0 }}>{title}</h3>
+        <button className="btn small" onClick={onCancel}>Abbrechen</button></div>
+      {children}
+    </div>
+  )
+}
+function FormButtons({ onSave, onCancel, onDelete }) {
+  return (
+    <div className="row" style={{ marginTop: 14 }}>
+      <button className="btn primary" onClick={onSave}>Speichern</button>
+      <button className="btn" onClick={onCancel}>Abbrechen</button>
+      {onDelete && <button className="btn danger" onClick={onDelete}>Löschen</button>}
+    </div>
+  )
+}

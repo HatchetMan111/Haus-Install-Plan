@@ -1,0 +1,176 @@
+"""Tests für HausBauPlan-API: CRUD, Kalibrierung, Exporte, Importe, Suche."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import struct
+import tempfile
+import zipfile
+
+_TMP = tempfile.mkdtemp(prefix="hausbauplan-test-")
+os.environ["HAUSBAUPLAN_APP_DIR"] = _TMP
+os.environ["HAUSBAUPLAN_DATA_DIR"] = os.path.join(_TMP, "data")
+os.environ["HAUSBAUPLAN_DB"] = os.path.join(_TMP, "test.db")
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+
+def png_bytes(w: int = 1000, h: int = 800) -> bytes:
+    """Minimaler PNG-Header mit IHDR (für image_size + Uploads ausreichend)."""
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    chunk = b"\x00\x00\x00\x0dIHDR" + ihdr + b"\x00\x00\x00\x00"
+    return b"\x89PNG\r\n\x1a\n" + chunk + b"\x00" * 32
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture(scope="module")
+def seeded(client):
+    r = client.post("/api/demo")
+    assert r.status_code == 200, r.text
+    return client
+
+
+def test_health(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+
+
+def test_stats_empty_then_demo(seeded):
+    s = seeded.get("/api/stats").json()
+    assert s["levels"] == 2 and s["rooms"] == 4 and s["boards"] == 1 and s["circuits"] == 3
+    assert s["points"] == 8
+    # Demo-Energie-Zuordnung: alle Elektro-Punkte haben einen Kreis, keiner verifiziert-fehlt
+    assert s["offen"]["ohne_stromkreis"] == 0
+    assert s["offen"]["unverifiziert"] == 0
+
+
+def test_meta_categories(seeded):
+    m = seeded.get("/api/meta").json()
+    for cat in ("elektro", "wasser", "heizung", "netzwerk", "smarthome"):
+        assert cat in m["categories"]
+    assert m["types"]["switch"]["height"] == 1.05
+    assert m["types"]["shutoff"]["category"] == "wasser"
+
+
+def test_point_crud_and_room_autodetect(seeded):
+    levels = seeded.get("/api/levels").json()
+    eg = levels[0]["id"]
+    # Position (x=1,y=1) liegt im Wohnen-Rechteck der Demo (0,0,6,5) → Room-Autodetect
+    r = seeded.post("/api/points", json={"type": "outlet", "label": "Test-Steckdose",
+                                    "level_id": eg, "x_m": 1.0, "y_m": 1.0})
+    assert r.status_code == 201, r.text
+    p = r.json()
+    assert p["category"] == "elektro" and p["mount_height_m"] == 0.3 and p["room_id"] is not None
+    r = seeded.put(f"/api/points/{p['id']}", json={"ha_entity_id": "switch.test"})
+    assert r.json()["ha_entity_id"] == "switch.test"
+    r = seeded.delete(f"/api/points/{p['id']}")
+    assert r.status_code == 200
+
+
+def test_point_unknown_type_rejected(seeded):
+    r = seeded.post("/api/points", json={"type": "gibtsnicht"})
+    assert r.status_code == 400
+
+
+def test_circuit_fk_rejected(seeded):
+    r = seeded.post("/api/points", json={"type": "switch", "circuit_id": 99999})
+    assert r.status_code == 400
+
+
+def test_run_length_auto(seeded):
+    levels = seeded.get("/api/levels").json()
+    r = seeded.post("/api/runs", json={"category": "electric", "level_id": levels[0]["id"],
+                                  "polyline_json": json.dumps([[0, 0], [3, 0], [3, 4]])})
+    assert r.status_code == 201, r.text
+    assert r.json()["length_m"] == 7.0
+
+
+def test_level_image_and_calibration(seeded):
+    r = seeded.post("/api/levels", json={"name": "Test-Etage", "plan_mode": "image"})
+    lid = r.json()["id"]
+    r = seeded.post(f"/api/levels/{lid}/image", files={"file": ("plan.png", png_bytes(1000, 800), "image/png")})
+    assert r.status_code == 200, r.text
+    assert r.json()["image_w"] == 1000 and r.json()["plan_mode"] == "image"
+    # Kalibrierung: 500 px ≙ 5 m → 100 px/m
+    r = seeded.put(f"/api/levels/{lid}/calibration", json={"p1": [0, 0], "p2": [300, 400], "dist_m": 5})
+    assert r.status_code == 200 and r.json()["px_per_m"] == 100.0, r.text
+    r = seeded.put(f"/api/levels/{lid}/calibration", json={"dist_m": 3})
+    assert r.status_code == 400
+
+
+def test_photo_upload_and_list(seeded):
+    pts = seeded.get("/api/points").json()
+    pid = pts[0]["id"]
+    r = seeded.post("/api/photos", data={"owner_type": "point", "owner_id": str(pid)},
+                    files={"file": ("foto.png", png_bytes(10, 10), "image/png")})
+    assert r.status_code == 201, r.text
+    ph = r.json()
+    lst = seeded.get("/api/photos", params={"owner_type": "point", "owner_id": pid}).json()
+    assert len(lst) == 1 and lst[0]["id"] == ph["id"]
+    f = seeded.get(f"/api/files/{ph['path']}")
+    assert f.status_code == 200 and f.content[:8] == b"\x89PNG\r\n\x1a\n"
+    # Pfad-Ausbruch muss blockiert sein
+    bad = seeded.get("/api/files/../test.db")
+    assert bad.status_code in (403, 404)
+
+
+def test_obsidian_export_structure(seeded):
+    r = seeded.get("/api/export/obsidian.zip")
+    assert r.status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = z.namelist()
+    assert "HausDoku/00-Uebersicht.md" in names
+    assert any(n.startswith("HausDoku/Verteiler/") for n in names)
+    assert any(n.startswith("HausDoku/Stromkreise/b10") for n in names)
+    assert any(n.startswith("HausDoku/Raeume/wohnen") for n in names)
+    assert "HausDoku/hausplan.json" in names and "HausDoku/stromkreise.csv" in names
+    ov = z.read("HausDoku/00-Uebersicht.md").decode()
+    assert "[[Verteiler/" in ov
+    room = [n for n in names if n.endswith("wohnen.md")][0]
+    assert "[[Installationen/" in z.read(room).decode()
+
+
+def test_json_roundtrip_export(seeded):
+    d = seeded.get("/api/export/hausbauplan.json").json()
+    assert d["format"] == "hausbauplan" and d["circuits"] and d["points"]
+    h = seeded.get("/api/export/ha-house3d.json").json()
+    assert h["levels"] and h["rooms"]  # Demo-Räume haben Rechtecke
+
+
+def test_import_h3d(seeded):
+    plan = {
+        "levels": [{"id": "eg", "name": "Erdgeschoss", "wallHeight": 2.5}],
+        "rooms": [{"id": "living", "name": "Wohnzimmer (Test)", "level": "eg", "rect": [0, 0, 5, 4]}],
+        "openings": [{"from": [5, 1], "to": [5, 2], "type": "door", "level": "eg"}],
+        "lights": [{"id": "living.lamp", "name": "Wohnzimmerlicht (Test)", "room": "living",
+                    "type": "ceiling", "pos": [2.5, 2.0], "level": "eg",
+                    "link": {"service": "homeassistant", "id": "light.test_living"}}],
+    }
+    r = seeded.post("/api/import", files={"file": ("plan.json", json.dumps(plan), "application/json")})
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert res["format"] == "ha-house3d" and res["rooms"] == 1 and res["points"] == 1
+    pts = seeded.get("/api/points", params={"q": "light.test_living"}).json()
+    assert len(pts) == 1 and pts[0]["type"] == "light" and pts[0]["status"] == "planned"
+
+
+def test_suche_und_notfall(seeded):
+    s = seeded.get("/api/suche", params={"q": "light.wohnen"}).json()
+    assert len(s["punkte"]) >= 1
+    nf = seeded.get("/api/notfall").json()
+    assert any(p["type"] == "shutoff" for p in nf["punkte"])
+    assert len(nf["verteiler"]) >= 1
+
+
+def test_settings(seeded):
+    seeded.put("/api/settings", json={"hausname": "Testhaus"})
+    assert seeded.get("/api/settings").json()["hausname"] == "Testhaus"

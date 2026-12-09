@@ -1,0 +1,178 @@
+# HausBauPlan (Proxmox-LXC)
+
+Lokale Bau- & Elektro-Dokumentation für dein physisches Haus – vollständig offline,
+ohne Cloud, ohne Konto. Grundriss als Bild importieren **oder** selbst zeichnen,
+dann per Klick dokumentieren: Verteiler & Stromkreise, Schalter, Steckdosen, Licht,
+Wasser-Absperrung, Heizung – und SmartHome-Geräte verlinken (Home-Assistant-Entity-ID).
+Export als Obsidian-Markdown-Paket (1 Datei je Objekt, mit `[[Links]]`).
+
+Frontend: **React + Vite** · Backend: **Python/FastAPI + SQLite**
+· Web-UI: **http://<LXC-IP>:8145** · Basis: Debian 13 LXC (unprivilegiert, 2 vCPU / 2 GB / 8 GB)
+
+> Hintergrund: Kein vorhandenes Tool dokumentiert Verdrahtung, Sicherungskasten oder
+> Schalter-Positionen. HausBauPlan schließt genau diese Lücke und ist bewusst als
+> **Doku-Werkzeug** gebaut (kein 3D, keine Simulation) – gedacht für den Rundgang
+> mit dem Handy: Raum wählen, sehen, antippen, Foto dazu, fertig.
+> Das Datenmodell ist integrationsfähig: Obsidian-Export, ha-house3d-Pläne
+> (3D-Puppenhaus) und Home-Assistant-Entity-IDs sind von Anfang an vorgesehen.
+
+---
+
+## 1. Installation (Einzeiler auf dem Proxmox-Host)
+
+```bash
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HausBauPlanServer/main/install/hausbauplan.sh)"
+```
+
+> **CDN-Hinweis:** GitHub Raw kann nach einem Push einige Minuten veraltet sein.
+> Wenn der Einzeiler oben noch eine alte Version lädt, nimm den Stand des
+> aktuellen Commits (funktioniert sofort, kein Cache):
+>
+> ```bash
+> bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HausBauPlanServer/<COMMIT-SHA>/install/hausbauplan.sh)"
+> ```
+
+Das Skript erstellt selbstständig einen LXC (nächste freie CT-ID, Debian 13,
+unprivilegiert, nesting, `onboot=1`), installiert Node 22 + Python-Abhängigkeiten,
+baut das React-Frontend, richtet nginx (Port 8145) + systemd-Service ein und
+verifiziert am Ende Service, Web-UI und API.
+
+### Optionen
+
+```bash
+# Eigene Container-ID / Ressourcen
+bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --id 120 --cores 2 --memory 2048 --disk 8
+
+# Aktuellen Stand aktualisieren (Code + Build, DB + Fotos bleiben erhalten)
+bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --update
+
+# Status / Deinstallation
+bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --status
+bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --uninstall
+```
+
+> **Aufruf-Kuriosum:** `bash -c "$(wget …)" --update` schickt `--update` in `$0`.
+> Das Skript fängt das ab (`$0`-Fallback) – **beide** Varianten funktionieren:
+> `… --update` und `… -- --update`. Der `--`-Trenner wird dabei entfernt.
+> Beispiel: `bash -c "$(wget -qLO - <URL>)" -- --update --id 120`
+
+---
+
+## 2. Funktionen
+
+| Bereich | Was es tut |
+|---|---|
+| **Übersicht** | Zähler, Verteiler-Übersicht, Zuletzt erfasst, **Offene Baustellen** (Punkte ohne Stromkreis / ohne Foto / nie verifiziert) |
+| **Plan je Etage** | Zwei Modi, eine Koordinatenwelt (Meter): **Bild** (Grundriss hochladen, mit 2-Punkt-Kalibrierung auf echten Maßstab bringen, Punkte draufsetzen) oder **Zeichnen** (Rechteck-Räume ziehen/verschieben, Türen/Fenster). Layer für Elektro/Wasser/Heizung/Netzwerk/SmartHome/Leitungen |
+| **Verteiler** | Sicherungskasten-Ansicht: Verteiler anlegen, Stromkreise mit FI-Gruppe, LS-Typ, Phase, Kabel – Punkte pro Kreis auflisten |
+| **Installationen** | Alle Einbaupunkte mit Kategorie/Typ (Schalter, Steckdose, Licht, Abzweigdose, Absperrventil, Heizkörper, LAN, Sensor …), Montagehöhe, Variante, Status, „gesehen am“, Foto, Home-Assistant-Entity-ID, Freifeldern (Handnotizen) |
+| **Rundgang** | Raum wählen → Symbol antippen, wenn du es siehst → Formular. Der schnellste Weg, ein Zimmer in Minuten zu dokumentieren |
+| **Notfall & Suche** | „Wo ist was?“: Haupt-Wasserabsperrung, Zähler, Verteiler, Heizung mit Raum, Foto und Verifizierungs-Datum – plus Volltextsuche über alles |
+| **Räume** | Räume je Etage, Fläche, HA-Area-ID, Rechteck-Geometrie fein einstellen |
+| **Leitungen** | Leitungswege als Polyline auf dem Plan malen (Elektro/Wasser/Heizung/Netzwerk), Länge wird aus dem Maßstab berechnet |
+| **Daten & Export** | **Obsidian-Paket (ZIP)**: `HausDoku/` mit 1 Markdown-Datei je Objekt (Frontmatter + `[[Wikilinks]]` + eingebettete Fotos/Pläne), dazu `hausbauplan.json`, `ha-house3d.json`, CSVs. Import von hausbauplan.json und ha-house3d-Plänen (z. B. aus Sweet Home 3D) |
+
+**So funktioniert die Kalibrierung (Bildmodus):** Zwei bekannte Punkte auf dem
+Grundriss anklicken (z. B. zwei Raumecken), echte Distanz in Metern eintragen –
+ab da liegen alle Punkte und Leitungslängen in echten Metern und sind mit dem
+Zeichenmodus (z. B. importierten ha-house3d-Plänen) kompatibel.
+
+**Beispiel-Haus:** Bei leerer Datenbank (Übersicht oder Daten-Tab) mit einem Klick
+Demo-Daten laden (2 Etagen, 4 Räume, Verteiler, 3 Stromkreise, 8 Punkte) –
+ ideal zum Ausprobieren, danach einfach die echten Daten aufnehmen.
+
+---
+
+## 3. Architektur (Container)
+
+```
+Browser ──► nginx :8145 ──► FastAPI :8146 (127.0.0.1)
+                 │
+                 └─ statisches React-Build (/opt/hausbauplan/static)
+Daten:  /opt/hausbauplan/data/hausbauplan.db (SQLite, WAL)
+        /opt/hausbauplan/data/uploads/ (Grundriss-Bilder, Fotos)
+Logs:   /var/log/hausbauplan.log + journalctl -u hausbauplan
+```
+
+| Datei | Zweck |
+|---|---|
+| `install/hausbauplan.sh` | Host-Installer (Proxmox): CT erstellen, Setup, Verifikation |
+| `deploy/inner.sh` | In-Container-Setup: Pakete, Node, App-Code, Build, nginx, systemd |
+| `deploy/hausbauplan.service` | systemd-Unit (Referenz; wird von `inner.sh` geschrieben) |
+| `backend/app/` | FastAPI-App: `db.py` (Schema v1), `categories.py` (Punkt-Typen), `routers/` (CRUD, System, Transfers), `services/` (Obsidian-/CSV-/JSON-Export, Plan-Import) |
+| `frontend/src/` | React-SPA: `App.jsx` (Tabs), `PlanView.jsx` (SVG-Planeditor), `PointForm.jsx` (Punkt-Formular mit Fotos/Freifildern) |
+| `harness/run.sh` | Mock-Harness für den Installer (pveam/pct-Mocks, 8 Fälle) |
+| `tests/test_api.py` | pytest: CRUD, Kalibrierung, Exporte, Importe |
+
+### Verifikation (automatisch am Ende der Installation)
+
+- `systemctl is-active hausbauplan` und `nginx`
+- `curl -L http://127.0.0.1:8145/` → **HTTP 200**
+- `curl -L http://127.0.0.1:8145/api/health` → **HTTP 200** (JSON)
+
+Ausgabe am Ende enthält IP, URL, Update-/Deinstall-Befehl.
+
+### Datenmodell (Kurzform)
+
+Etagen (`levels`, Modus bild/zeichnen/liste + Kalibrierung) → Räume (`rooms`,
+Rechteck/Umriss in Metern, HA-Area) · Verteiler (`boards`) → Stromkreise
+(`circuits`, FI/LS/Phase/Kabel) · Einbaupunkte (`points`, eine Tabelle für alle
+Kategorien Elektro/Wasser/Heizung/Netzwerk/SmartHome, mit Stromkreis-,
+HA-Entity- und Foto-Bezug) · Leitungen (`runs`, Polylines) · Fotos (`photos`).
+
+---
+
+## 4. Bedienung (Browser)
+
+1. **Start:** Übersicht → „Beispiel-Haus laden“ *oder* direkt loslegen.
+2. **Etage anlegen** (Plan-Tab oder Räume-Tab): Modus **Zeichnen** (Räume als
+   Rechtecke), **Bild** (Grundriss hochladen + kalibrieren) oder **Liste**.
+3. **Verteiler anlegen** (Tab ⚡): z. B. „Hauptverteiler EG“, dann Stromkreise
+   (B10 EG Licht, FI EG, NYM-J 3x1,5 …).
+4. **Erfassen:** Im **Rundgang** Raum wählen und der Reihe nach antippen, was du
+   siehst (mit Foto & „Heute gesehen“), oder im **Plan** Punkte per Klick setzen
+   und Stromkreis zuweisen. Rot markierte Punkte = ohne Stromkreis.
+5. **Notfall-Tab** zeigt Absperrventil/Zähler/Verteiler auf einen Blick.
+6. **Obsidian:** Tab 💾 → „Obsidian-Paket (ZIP)“ herunterladen, `HausDoku/` in
+   deinen Vault legen – `[[Links]]` und `![[Bilder]]` funktionieren direkt.
+7. **Update:** Einzeiler mit `--update` (Daten + Fotos bleiben erhalten).
+
+---
+
+## 5. Update / Deinstallation / Wartung
+
+```bash
+# Update (Code + Build; DB + Uploads bleiben erhalten)
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/HausBauPlanServer/main/install/hausbauplan.sh)" -- --update
+
+# Status inkl. URL
+bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --status
+
+# Logs
+pct exec <CTID> -- journalctl -u hausbauplan -n 100 --no-pager
+pct exec <CTID> -- tail -f /var/log/hausbauplan.log
+```
+
+### Bekannte Stolperfallen (aus anderen Installern gelernt)
+
+- **Arch-Filter**: `pveam`-Cache enthält oft amd64 UND arm64 – der Installer wählt
+  das Template passend zur Host-Architektur (`dpkg --print-architecture`), sonst
+  bootet der CT nicht.
+- **`pct create --start 1` meldet Exit 0**, auch wenn der Spawn scheitert – deshalb
+  prüft der Installer den Status aktiv (`verify_ct_started`) und gibt bei Misserfolg
+  den Deinstallations-Befehl aus.
+- **DNS im CT** kann nach DHCP-Lease-Erneuerung flaky sein – der Installer prüft
+  `getent hosts` und setzt Fallback-Nameserver.
+- **Bekannter Bash-Eigenbau**: `bash -c "$(...)" --update` schluckt Optionen;
+  das Skript hat einen `$0`-Fallback eingebaut.
+
+Roadmap (bewusst nicht in v1): Live-Abgleich mit der Home-Assistant-Registry
+(Areas/Geräte/Entities vorschlagen), PDF-Grundriss-Import, gedruckter
+Notfallordner-PDF aus den Markdown-Dateien, AnwesenTwin-Bezug (Lageplan).
+
+---
+
+## 6. Lizenz
+
+Projektlizenz: MIT (siehe `LICENSE`). Alle Daten bleiben zu 100 % lokal im Container
+(SQLite + Uploads im CT-Datenverzeichnis).

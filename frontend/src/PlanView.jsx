@@ -1,0 +1,394 @@
+import { useMemo, useRef, useState } from 'react'
+import { api, j, num } from './api.js'
+import PointForm from './PointForm.jsx'
+
+const RUN_LAYER = { electric: 'elektro', water: 'wasser', heating: 'heizung', network: 'netzwerk' }
+
+/**
+ * Planansicht je Etage: Bildmodus (mit Kalibrierung) ODER Zeichenmodus (Rechteck-Räume).
+ * Positionen immer in Metern. Layer: Elektro/Wasser/Heizung/Netzwerk/SmartHome + Leitungen.
+ */
+export default function PlanView({ levels, rooms, points, runs, boards, circuits, meta, reload, openPoint }) {
+  const [levelId, setLevelId] = useState(levels[0]?.id || '')
+  const [layers, setLayers] = useState({ elektro: true, wasser: true, heizung: true, netzwerk: true, smarthome: true, runs: true })
+  const [tool, setTool] = useState('select') // select|point|run|room|polygon|calibrate
+  const [pointType, setPointType] = useState('switch')
+  const [runPts, setRunPts] = useState([])
+  const [runLabel, setRunLabel] = useState('')
+  const [runCat, setRunCat] = useState('electric')
+  const [calibPts, setCalibPts] = useState([])
+  const [calibDist, setCalibDist] = useState('')
+  const [pending, setPending] = useState(null) // {x,y} neuer Punkt
+  const [pendingRoom, setPendingRoom] = useState(null) // {type:'rect'|'polygon', ...}
+  const [roomName, setRoomName] = useState('')
+  const [msg, setMsg] = useState('')
+  const [draftRect, setDraftRect] = useState(null)
+  const [dragRoom, setDragRoom] = useState(null) // {id, dx, dy, rect}
+  const [polyPts, setPolyPts] = useState([])
+  const svgRef = useRef(null)
+
+  const level = levels.find((l) => String(l.id) === String(levelId)) || levels[0]
+  const levelRooms = level ? rooms.filter((r) => String(r.level_id) === String(level.id)) : []
+  const levelPoints = level ? points.filter((p) => String(p.level_id) === String(level.id) && p.x_m != null && p.y_m != null) : []
+  const levelRuns = level ? runs.filter((r) => String(r.level_id) === String(level.id)) : []
+  const types = meta?.types || {}
+  const calibrated = !!(level && level.px_per_m)
+
+  const viewBox = useMemo(() => {
+    if (!level) return { x: 0, y: 0, w: 12, h: 9 }
+    if (level.plan_mode === 'image' && level.image_path) {
+      if (calibrated) {
+        const w = (level.image_w || 1000) / level.px_per_m
+        const h = (level.image_h || 1000) / level.px_per_m
+        return { x: (level.img_x_m || 0) - 1, y: (level.img_y_m || 0) - 1, w: w + 2, h: h + 2 }
+      }
+      return { x: 0, y: 0, w: level.image_w || 1000, h: level.image_h || 1000 }
+    }
+    let maxX = 12, maxY = 9, minX = 0, minY = 0
+    levelRooms.forEach((r) => {
+      const rect = j(r.rect_json, null)
+      if (rect) { maxX = Math.max(maxX, rect.x + rect.w); maxY = Math.max(maxY, rect.y + rect.h) }
+      const poly = j(r.polygon_json, null)
+      if (Array.isArray(poly)) poly.forEach(([x, y]) => { maxX = Math.max(maxX, x); maxY = Math.max(maxY, y) })
+    })
+    levelPoints.forEach((p) => { maxX = Math.max(maxX, p.x_m); maxY = Math.max(maxY, p.y_m) })
+    return { x: minX - 0.5, y: minY - 0.5, w: maxX + 1, h: maxY + 1 }
+  }, [level, calibrated, levelRooms, levelPoints])
+
+  const toSvg = (evt) => {
+    const svg = svgRef.current
+    if (!svg) return { x: 0, y: 0 }
+    const pt = svg.createSVGPoint()
+    pt.x = evt.clientX; pt.y = evt.clientY
+    const inv = svg.getScreenCTM()?.inverse()
+    if (!inv) return { x: 0, y: 0 }
+    const p = pt.matrixTransform(inv)
+    return { x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 }
+  }
+
+  const toPx = (p) => {
+    // aktuelle SVG-Koordinaten → Bildpixel (für Kalibrierung)
+    if (calibrated) return [(p.x - (level.img_x_m || 0)) * level.px_per_m, (p.y - (level.img_y_m || 0)) * level.px_per_m]
+    return [p.x, p.y]
+  }
+
+  const onSvgClick = (evt) => {
+    const p = toSvg(evt)
+    if (tool === 'point') {
+      if (level.plan_mode === 'image' && !calibrated) { setMsg('⚠ Erst den Grundriss kalibrieren (2 Punkte + Abstand in Metern), dann Punkte setzen.'); return }
+      setMsg('')
+      setPending({ x_m: p.x, y_m: p.y })
+    } else if (tool === 'run') {
+      setRunPts((s) => [...s, [p.x, p.y]])
+    } else if (tool === 'polygon') {
+      setPolyPts((s) => [...s, [p.x, p.y]])
+    } else if (tool === 'calibrate') {
+      setCalibPts((s) => [...s.slice(-1), toPx(p)].filter(Boolean).length ? [...s, toPx(p)].slice(0, 2) : [toPx(p)])
+    }
+  }
+
+  const onPointerDown = (evt) => {
+    if (tool !== 'room') return
+    const p = toSvg(evt)
+    setDraftRect({ x0: p.x, y0: p.y, x1: p.x, y1: p.y })
+  }
+  const onPointerMove = (evt) => {
+    const p = toSvg(evt)
+    if (draftRect) setDraftRect((s) => ({ ...s, x1: p.x, y1: p.y }))
+    if (dragRoom) setDragRoom((s) => ({ ...s, dx: p.x - s.sx, dy: p.y - s.sy }))
+  }
+  const onPointerUp = () => {
+    if (draftRect) {
+      const x = Math.min(draftRect.x0, draftRect.x1), y = Math.min(draftRect.y0, draftRect.y1)
+      setPendingRoom({ kind: 'rect', rect: { x, y, w: Math.abs(draftRect.x1 - draftRect.x0), h: Math.abs(draftRect.y1 - draftRect.y0) } })
+      setDraftRect(null)
+    }
+    if (dragRoom) {
+      const r = dragRoom
+      api.put(`/api/rooms/${r.id}`, { rect_json: JSON.stringify({ x: Math.round((r.rect.x + r.dx) * 100) / 100, y: Math.round((r.rect.y + r.dy) * 100) / 100, w: r.rect.w, h: r.rect.h }) })
+        .then(() => reload()).catch((e) => setMsg('⚠ ' + e.message))
+      setDragRoom(null)
+    }
+  }
+
+  const saveCalibration = async () => {
+    if (calibPts.length < 2 || !calibDist) { setMsg('⚠ Zwei Kalibrierpunkte anklicken und Abstand in Metern eingeben.'); return }
+    try {
+      await api.put(`/api/levels/${level.id}/calibration`, { p1: calibPts[0], p2: calibPts[1], dist_m: Number(calibDist) })
+      setCalibPts([]); setCalibDist(''); setTool('select'); setMsg('✔ Kalibrierung gespeichert – Punkte werden jetzt in Metern abgelegt.')
+      reload()
+    } catch (e) { setMsg('⚠ ' + e.message) }
+  }
+
+  const saveRun = async () => {
+    if (runPts.length < 2) { setMsg('⚠ Mindestens 2 Wegpunkte setzen.'); return }
+    try {
+      await api.post('/api/runs', {
+        category: runCat, label: runLabel, level_id: level.id,
+        polyline_json: JSON.stringify(runPts), cable_type: '', verlegeart: 'in Wand',
+      })
+      setRunPts([]); setRunLabel(''); setTool('select'); setMsg('✔ Leitung gespeichert.'); reload()
+    } catch (e) { setMsg('⚠ ' + e.message) }
+  }
+
+  const savePendingRoom = async () => {
+    const name = roomName.trim() || 'Raum'
+    try {
+      if (pendingRoom.kind === 'rect') {
+        await api.post('/api/rooms', { name, level_id: level.id, rect_json: JSON.stringify(pendingRoom.rect), area_m2: Math.round(pendingRoom.rect.w * pendingRoom.rect.h * 100) / 100 })
+      } else {
+        await api.post('/api/rooms', { name, level_id: level.id, polygon_json: JSON.stringify(polyPts) })
+        setPolyPts([])
+      }
+      setPendingRoom(null); setRoomName(''); setTool('select'); setMsg('✔ Raum gespeichert.'); reload()
+    } catch (e) { setMsg('⚠ ' + e.message) }
+  }
+
+  const uploadImage = async (file) => {
+    if (!file) return
+    const fd = new FormData(); fd.append('file', file)
+    try { await api.upload(`/api/levels/${level.id}/image`, fd); setMsg('✔ Grundriss-Bild geladen – jetzt kalibrieren.'); reload() }
+    catch (e) { setMsg('⚠ ' + e.message) }
+  }
+
+  const setMode = async (mode) => {
+    try { await api.put(`/api/levels/${level.id}`, { plan_mode: mode }); reload() } catch (e) { setMsg('⚠ ' + e.message) }
+  }
+
+  const openings = j(level?.drawing_json, {}).openings || []
+  const r = Math.max(viewBox.w, viewBox.h) * 0.022
+  const font = Math.max(viewBox.w, viewBox.h) * 0.03
+
+  if (!level) {
+    return <div className="card empty"><div className="big">🗺️</div><p>Noch keine Etage angelegt.<br />Lege im Tab „Räume“ oder hier unten eine Etage an.</p>
+      <NewLevelForm onDone={reload} /></div>
+  }
+
+  return (
+    <div>
+      <div className="toolbar">
+        <select value={level.id} onChange={(e) => { setLevelId(e.target.value); setTool('select'); setRunPts([]); setCalibPts([]) }} aria-label="Etage">
+          {levels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+        <div className="seg" role="group" aria-label="Planmodus">
+          <button className={level.plan_mode === 'drawing' ? 'on' : ''} onClick={() => setMode('drawing')}>✏️ Zeichnen</button>
+          <button className={level.plan_mode === 'image' ? 'on' : ''} onClick={() => setMode('image')}>🖼️ Bild</button>
+          <button className={level.plan_mode === 'none' ? 'on' : ''} onClick={() => setMode('none')}>☰ Liste</button>
+        </div>
+        {level.plan_mode === 'image' && (
+          <>
+            <label className="btn small" style={{ margin: 0 }}>📷 Grundriss-Bild
+              <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => uploadImage(e.target.files?.[0])} />
+            </label>
+            <button className="btn small" onClick={() => { setTool(tool === 'calibrate' ? 'select' : 'calibrate'); setCalibPts([]) }}>
+              📏 Kalibrieren{calibrated ? ` (${num(level.px_per_m, 1)} px/m)` : ' (fehlt!)'}
+            </button>
+            {calibrated && (
+              <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', margin: 0 }}>Deckkraft
+                <input type="range" min="0.15" max="1" step="0.05" value={level.img_opacity ?? 0.9} style={{ width: 110 }}
+                  onChange={(e) => api.put(`/api/levels/${level.id}`, { img_opacity: Number(e.target.value) })} />
+              </label>
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="toolbar">
+        {[
+          ['select', '👆 Auswahl'], ['point', '＋ Punkt setzen'], ['run', '〰 Leitung malen'],
+          ...(level.plan_mode === 'drawing' ? [['room', '▭ Raum zeichnen']] : []),
+          ...(level.plan_mode === 'image' ? [['polygon', '⬠ Raum umreißen']] : []),
+        ].map(([key, label]) => (
+          <button key={key} className={`btn small ${tool === key ? 'primary' : ''}`} onClick={() => { setTool(key); setMsg('') }}>{label}</button>
+        ))}
+      </div>
+
+      {tool === 'point' && (
+        <div className="palette">
+          {Object.entries(meta?.categories || {}).map(([cat, cdef]) => (
+            <span key={cat} className="row" style={{ gap: 4 }}>
+              {Object.entries(cdef.types).map(([typ, tdef]) => (
+                <button key={typ} className={pointType === typ ? 'on' : ''} onClick={() => setPointType(typ)}
+                  style={{ borderLeft: `4px solid ${cdef.farbe}` }}>{tdef.symbol} {tdef.label}</button>
+              ))}
+            </span>
+          ))}
+        </div>
+      )}
+      {tool === 'run' && (
+        <div className="toolbar">
+          <select value={runCat} onChange={(e) => setRunCat(e.target.value)} aria-label="Leitungskategorie">
+            {Object.entries(meta?.run_categories || {}).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+          </select>
+          <input value={runLabel} onChange={(e) => setRunLabel(e.target.value)} placeholder="Bezeichnung (optional)" style={{ width: 200 }} />
+          <span className="muted">{runPts.length} Punkte · {num(runPts.reduce((a, p, i) => i ? a + Math.hypot(p[0] - runPts[i - 1][0], p[1] - runPts[i - 1][1]) : a, 0))} m</span>
+          <button className="btn small" onClick={() => setRunPts(runPts.slice(0, -1))}>↩ Punkt zurück</button>
+          <button className="btn small primary" onClick={saveRun}>✔ Leitung speichern</button>
+        </div>
+      )}
+      {tool === 'calibrate' && (
+        <div className="toolbar">
+          <span className="muted">{calibPts.length}/2 Punkte gesetzt{calibPts.length === 2 ? ' – Abstand unten eintragen:' : ' – zwei Punkte auf dem Bild anklicken (z. B. Raumecken).'}</span>
+          {calibPts.length === 2 && <>
+            <input type="number" step="0.1" value={calibDist} onChange={(e) => setCalibDist(e.target.value)} placeholder="Abstand in m" style={{ width: 130 }} />
+            <button className="btn small primary" onClick={saveCalibration}>✔ Kalibrierung speichern</button>
+          </>}
+        </div>
+      )}
+      {tool === 'polygon' && (
+        <div className="toolbar">
+          <span className="muted">{polyPts.length} Ecken gesetzt – entlang der Wände klicken.</span>
+          <button className="btn small" onClick={() => setPolyPts(polyPts.slice(0, -1))}>↩ zurück</button>
+          <button className="btn small primary" disabled={polyPts.length < 3} onClick={() => setPendingRoom({ kind: 'polygon' })}>✔ Raum fertig</button>
+        </div>
+      )}
+
+      <div className="layers toolbar">
+        {Object.entries(meta?.categories || {}).map(([cat, cdef]) => (
+          <label key={cat}><input type="checkbox" checked={!!layers[cat]} onChange={(e) => setLayers({ ...layers, [cat]: e.target.checked })} /> {cdef.label}</label>
+        ))}
+        <label><input type="checkbox" checked={layers.runs} onChange={(e) => setLayers({ ...layers, runs: e.target.checked })} /> Leitungen</label>
+      </div>
+
+      {msg && <div className="msg info">{msg}</div>}
+      {level.plan_mode === 'image' && !level.image_path && <div className="msg info">Noch kein Grundriss-Bild für diese Etage – oben mit „📷 Grundriss-Bild“ hochladen, dann kalibrieren.</div>}
+      {level.plan_mode === 'none' && <div className="msg info">Diese Etage hat keinen Plan – Punkte erfasst du im Rundgang oder in der Installations-Liste. Oder Modus auf „Zeichnen“/„Bild“ umschalten.</div>}
+
+      <div className="planwrap">
+        <svg ref={svgRef} viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
+          onClick={onSvgClick} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
+          style={{ cursor: tool === 'select' ? 'default' : 'crosshair' }}>
+          {level.plan_mode === 'image' && level.image_path && (
+            <image href={`/api/files/${level.image_path}`} opacity={level.img_opacity ?? 0.9}
+              x={calibrated ? (level.img_x_m || 0) : 0} y={calibrated ? (level.img_y_m || 0) : 0}
+              width={calibrated ? (level.image_w || 1000) / level.px_per_m : (level.image_w || 1000)}
+              height={calibrated ? (level.image_h || 1000) / level.px_per_m : (level.image_h || 1000)} />
+          )}
+          {level.plan_mode === 'drawing' && (
+            <g>
+              {levelRooms.map((rm) => {
+                const rect0 = j(rm.rect_json, null)
+                if (!rect0) return null
+                const rect = dragRoom && dragRoom.id === rm.id
+                  ? { ...rect0, x: rect0.x + dragRoom.dx, y: rect0.y + dragRoom.dy } : rect0
+                return (
+                  <g key={rm.id}
+                    onPointerDown={(e) => { if (tool === 'select') { e.stopPropagation(); const p = toSvg(e); setDragRoom({ id: rm.id, sx: p.x, sy: p.y, dx: 0, dy: 0, rect: rect0 }) } }}>
+                    <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="rgba(245,158,11,.10)" stroke="#f59e0b" strokeWidth={Math.max(viewBox.w, viewBox.h) * 0.004} />
+                    <text x={rect.x + rect.w / 2} y={rect.y + rect.h / 2} textAnchor="middle" fill="#fde68a" fontSize={font} pointerEvents="none">{rm.name}</text>
+                  </g>
+                )
+              })}
+              {openings.map((o, i) => o.from && o.to && (
+                <line key={i} x1={o.from[0]} y1={o.from[1]} x2={o.to[0]} y2={o.to[1]}
+                  stroke={o.type === 'window' ? '#38bdf8' : '#e2e8f0'} strokeWidth={Math.max(viewBox.w, viewBox.h) * 0.008}
+                  strokeDasharray={o.type === 'window' ? undefined : '0'} />
+              ))}
+            </g>
+          )}
+          {level.plan_mode === 'image' && levelRooms.map((rm) => {
+            const poly = j(rm.polygon_json, null)
+            if (!Array.isArray(poly) || !poly.length) return null
+            return <g key={rm.id}>
+              <polygon points={poly.map((p) => `${p[0]},${p[1]}`).join(' ')} fill="rgba(245,158,11,.12)" stroke="#f59e0b" strokeWidth={Math.max(viewBox.w, viewBox.h) * 0.004} />
+              <text x={poly[0][0]} y={poly[0][1]} fill="#fde68a" fontSize={font} pointerEvents="none">{rm.name}</text>
+            </g>
+          })}
+          {layers.runs && levelRuns.map((rn) => {
+            const pts = j(rn.polyline_json, [])
+            if (!Array.isArray(pts) || pts.length < 2) return null
+            const col = meta?.run_categories?.[rn.category]?.farbe || '#fff'
+            if (!layers[RUN_LAYER[rn.category]] && rn.category !== 'electric') return null
+            return <polyline key={rn.id} points={pts.map((p) => `${p[0]},${p[1]}`).join(' ')} fill="none" stroke={col} strokeWidth={r * 0.35} strokeDasharray={`${r * 0.7} ${r * 0.4}`} pointerEvents="none" />
+          })}
+          {runPts.length > 0 && <polyline points={runPts.map((p) => `${p[0]},${p[1]}`).join(' ')} fill="none" stroke="#fff" strokeWidth={r * 0.4} pointerEvents="none" />}
+          {polyPts.length > 0 && <polyline points={polyPts.map((p) => `${p[0]},${p[1]}`).join(' ')} fill="none" stroke="#f59e0b" strokeWidth={r * 0.4} pointerEvents="none" />}
+          {calibPts.map((p, i) => <circle key={i} cx={calibrated ? (p[0] / level.px_per_m + (level.img_x_m || 0)) : p[0]} cy={calibrated ? (p[1] / level.px_per_m + (level.img_y_m || 0)) : p[1]} r={r * 1.4} fill="#38bdf8" pointerEvents="none" />)}
+          {draftRect && <rect x={Math.min(draftRect.x0, draftRect.x1)} y={Math.min(draftRect.y0, draftRect.y1)} width={Math.abs(draftRect.x1 - draftRect.x0)} height={Math.abs(draftRect.y1 - draftRect.y0)} fill="rgba(245,158,11,.2)" stroke="#f59e0b" pointerEvents="none" />}
+
+          {layers.elektro && boards.filter((b) => String(b.level_id) === String(level.id) && b.x_m != null).map((b) => (
+            <g key={'b' + b.id}>
+              <rect x={b.x_m - r} y={b.y_m - r} width={r * 2} height={r * 2} rx={r * 0.4} fill="#f59e0b" stroke="#fff" strokeWidth={r * 0.15} />
+              <text x={b.x_m} y={b.y_m + font * 0.35} textAnchor="middle" fontSize={font} fill="#1c1202" pointerEvents="none">⚡</text>
+            </g>
+          ))}
+
+          {levelPoints.filter((p) => layers[p.category]).map((p) => {
+            const t = types[p.type] || {}
+            const col = meta?.categories?.[p.category]?.farbe || '#fff'
+            const noCircuit = p.category === 'elektro' && !p.circuit_id && p.type !== 'board'
+            return (
+              <g key={p.id} onClick={(e) => { e.stopPropagation(); openPoint(p) }} style={{ cursor: 'pointer' }}>
+                <circle cx={p.x_m} cy={p.y_m} r={r * (noCircuit ? 1.35 : 1.1)} fill={col} stroke={noCircuit ? '#ef4444' : '#0b1220'} strokeWidth={r * 0.22} />
+                <text x={p.x_m} y={p.y_m + font * 0.38} textAnchor="middle" fontSize={font * 0.9} fontWeight="700" fill="#0b1220" pointerEvents="none">{t.symbol || '•'}</text>
+                {(p.label || noCircuit) && <text x={p.x_m} y={p.y_m - r * 1.5} textAnchor="middle" fontSize={font * 0.75} fill="#e2e8f0" pointerEvents="none">{p.label || (noCircuit ? '⚠ ohne Kreis' : '')}</text>}
+              </g>
+            )
+          })}
+        </svg>
+      </div>
+      <p className="muted" style={{ marginTop: 8 }}>
+        {level.plan_mode === 'drawing' ? 'Tipp: Räume lassen sich im Modus „Auswahl“ ziehen. ' : ''}
+        Rot umrandete Punkte ({levelPoints.filter((p) => p.category === 'elektro' && !p.circuit_id && p.type !== 'board').length}) sind Elektro-Punkte ohne Stromkreis.
+        {calibrated ? ` Maßstab: 1 m = ${num(level.px_per_m, 0)} px.` : ''}
+      </p>
+
+      <NewLevelForm onDone={reload} />
+
+      {pending && (
+        <div className="scrim" onClick={() => setPending(null)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <h3>Neuer Punkt: {types[pointType]?.label}</h3>
+            <p className="muted">Position x={num(pending.x_m)} m · y={num(pending.y_m)} m auf {level.name}</p>
+            <PointForm
+              initial={{ type: pointType, level_id: level.id, x_m: pending.x_m, y_m: pending.y_m }}
+              rooms={rooms} levels={levels} circuits={circuits} boards={boards} meta={meta}
+              onCancel={() => setPending(null)}
+              onSave={async (body) => {
+                const created = await api.post('/api/points', body)
+                setPending(null); setTool('select'); reload()
+                if (created?.id) openPoint({ ...created, room_name: rooms.find((x) => x.id === created.room_id)?.name, level_name: level.name })
+              }} />
+          </div>
+        </div>
+      )}
+
+      {pendingRoom && (
+        <div className="card" style={{ marginTop: 12 }}>
+          <h3 style={{ marginTop: 0 }}>{pendingRoom.kind === 'rect' ? 'Neuer Raum (Rechteck)' : 'Neuer Raum (Umriss)'}</h3>
+          <div className="row">
+            <input value={roomName} onChange={(e) => setRoomName(e.target.value)} placeholder="Raumname, z. B. Wohnen" style={{ maxWidth: 260 }} autoFocus />
+            <button className="btn small primary" onClick={savePendingRoom}>Speichern</button>
+            <button className="btn small" onClick={() => { setPendingRoom(null); setPolyPts([]) }}>Abbrechen</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function NewLevelForm({ onDone }) {
+  const [name, setName] = useState('')
+  const [mode, setMode] = useState('drawing')
+  const [err, setErr] = useState('')
+  const create = async () => {
+    if (!name.trim()) return
+    try { await api.post('/api/levels', { name: name.trim(), plan_mode: mode, sort_order: 10 }); setName(''); onDone() }
+    catch (e) { setErr(e.message) }
+  }
+  return (
+    <div className="card" style={{ marginTop: 14 }}>
+      <strong>Etage anlegen</strong>
+      {err && <div className="msg err">{err}</div>}
+      <div className="row" style={{ marginTop: 8 }}>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, z. B. Erdgeschoss" style={{ maxWidth: 240 }} />
+        <select value={mode} onChange={(e) => setMode(e.target.value)} style={{ width: 190 }}>
+          <option value="drawing">✏️ Selbst zeichnen</option>
+          <option value="image">🖼️ Grundriss-Bild</option>
+          <option value="none">☰ Nur Liste (kein Plan)</option>
+        </select>
+        <button className="btn small primary" onClick={create}>Etage anlegen</button>
+      </div>
+    </div>
+  )
+}
