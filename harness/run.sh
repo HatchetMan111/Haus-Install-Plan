@@ -59,6 +59,11 @@ EOF
   create)
     id="$2"
     echo "Creating CT $id ..."
+    if [ -n "${MOCK_VM_ID:-}" ] && [ "$id" = "$MOCK_VM_ID" ]; then
+      # Echte Proxmox-Grube: ID gehört zu einer VM (qm), pct create scheitert
+      echo "VM $id already exists on node 'ProxSmartHome'" >&2
+      exit 2
+    fi
     if [ "${FAIL_SPAWN:-0}" = "1" ]; then
       # pct meldet Erfolg, der Spawn scheitert aber (bekannte Proxmox-Grube)
       echo "sync_wait: Failed to spawn" >&2
@@ -105,6 +110,27 @@ EOF
 esac
 MOCK
 chmod +x "$MOCKBIN/pct"
+
+cat > "$MOCKBIN/qm" <<'MOCK'
+#!/bin/bash
+echo "qm $*" >> "$MOCK_CALLS"
+case "$1" in
+  list)
+    echo "      VMID NAME        STATUS     MEM(MB)    BOOTDISK(GB) PID"
+    if [ -n "${MOCK_VM_LINE:-}" ]; then echo "$MOCK_VM_LINE"; fi
+    ;;
+  status)
+    if [ -n "${MOCK_VM_ID:-}" ] && [ "$2" = "$MOCK_VM_ID" ]; then
+      echo "status: running"
+    else
+      echo "VM $2 does not exist" >&2
+      exit 1
+    fi
+    ;;
+  *) ;;
+esac
+MOCK
+chmod +x "$MOCKBIN/qm"
 
 cat > "$MOCKBIN/pveam" <<'MOCK'
 #!/bin/bash
@@ -315,6 +341,19 @@ EOF
 set +e; run_installer --id 170 >/dev/null; rc=$?; set -e
 check "Installation ohne vztmpl Exit 0" '[ "$rc" -eq 0 ]'
 grep -q "pct create 170" "$CALLS" && ok "CT wurde erstellt (ohne vztmpl)" || bad "CT nicht erstellt"
+
+header "9) VM-ID-Kollision: Auto-ID muss VMs überspringen (Live-Grube 100)"
+# pct-Liste (Mock) belegt 100+101 als LXC; qm belegt zusätzlich 102 als VM.
+# Ohne --id muss der Installer 103 wählen statt an 102 zu scheitern.
+set +e; MOCK_VM_ID=102 MOCK_VM_LINE="102 test-vm running 4096 32 1234" run_installer >/dev/null; rc=$?; set -e
+check "Auto-ID Installation Exit 0" '[ "$rc" -eq 0 ]'
+grep -q "pct create 103" "$CALLS" && ok "VM-ID 102 übersprungen (create 103)" || bad "Auto-ID hat VM-ID 102 nicht übersprungen"
+
+header "10) VM-ID-Kollision: explizite --id auf VM → klare Meldung, kein Create"
+set +e; MOCK_VM_ID=150 MOCK_VM_LINE="150 test-vm running 4096 32 1234" run_installer --id 150 >/dev/null; rc=$?; set -e
+[ "$rc" -ne 0 ] && ok "Explizite VM-ID schlägt fehl (Exit $rc)" || bad "Explizite VM-ID sollte fehlschlagen"
+grep -q "bereits eine VM" "$WORK/output.log" && ok "Klare Meldung statt ERR-Abbruch" || bad "Meldung 'bereits eine VM' fehlt"
+grep -q "pct create 150" "$CALLS" && bad "pct create wurde trotz VM-ID versucht" || ok "Kein pct create bei VM-ID"
 
 header "Ergebnis"
 printf '  %d PASS, %d FAIL\n' "$pass" "$fail"

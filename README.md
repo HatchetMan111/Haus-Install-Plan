@@ -9,7 +9,7 @@ Export als Obsidian-Markdown-Paket (1 Datei je Objekt, mit `[[Links]]`).
 Frontend: **React + Vite** · Backend: **Python/FastAPI + SQLite**
 · Web-UI: **http://<LXC-IP>:8145** · Basis: Debian 13 LXC (unprivilegiert, 2 vCPU / 2 GB / 8 GB)
 
-> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.0.0** · Lizenz MIT (siehe §6)
+> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.0.1** · Lizenz MIT (siehe §6)
 
 > Hintergrund: Kein vorhandenes Tool dokumentiert Verdrahtung, Sicherungskasten oder
 > Schalter-Positionen. HausBauPlan schließt genau diese Lücke und ist bewusst als
@@ -160,6 +160,11 @@ pct exec <CTID> -- tail -f /var/log/hausbauplan.log
 - **Arch-Filter**: `pveam`-Cache enthält oft amd64 UND arm64 – der Installer wählt
   das Template passend zur Host-Architektur (`dpkg --print-architecture`), sonst
   bootet der CT nicht.
+- **VM- statt LXC-ID (Live-Grube ProxSmartHome):** VMs und LXC teilen sich den
+  ID-Raum 100–999, aber `pct list` sieht nur LXC. War die automatisch gewählte
+  ID 100 eine VM, scheiterte `pct create` erst mitten im Lauf. Die Auto-ID
+  überspringt jetzt auch belegte VM-IDs (`qm list`), und eine explizite
+  `--id` auf einer VM meldet klar „bereits eine VM“ mit Ausweg (`--id 120`).
 - **`pct create --start 1` meldet Exit 0**, auch wenn der Spawn scheitert – deshalb
   prüft der Installer den Status aktiv (`verify_ct_started`) und gibt bei Misserfolg
   den Deinstallations-Befehl aus.

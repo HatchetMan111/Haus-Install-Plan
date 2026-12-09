@@ -59,10 +59,12 @@ warn()  { printf '%s[!]%s %s\n'   "$C_YELLOW" "$C_RESET" "$*"; }
 err()   { printf '%s[X]%s %s\n'   "$C_RED"    "$C_RESET" "$*" >&2; }
 header(){ printf '\n%s%s%s\n' "$C_BOLD" "$*" "$C_RESET"; }
 
-# Installations-Log mitschreiben (wird in on_error als Diagnose ausgegeben)
+# Installations-Log mitschreiben (wird in on_error als Diagnose ausgegeben).
+# stdbuf -oL: zeilen-gepuffert – sonst bleibt das Log im Block-Puffer des tee
+# hängen und die Diagnose in on_error liest eine (fast) leere Datei.
 LOG_FILE="/tmp/hausbauplan-install.log"
 mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
-exec > >(tee "$LOG_FILE") 2>&1
+exec > >(stdbuf -oL -eL tee "$LOG_FILE") 2>&1
 
 fetch_inner_script() {
   local ziel="$1" tmp
@@ -100,17 +102,17 @@ fetch_inner_script() {
 }
 
 on_error() {
-  local code=$? line=$1
-  err "Abbruch in Zeile $line (Exit $code)."
+  local code=$? line=$1 cmd=${2:-}
+  err "Abbruch in Zeile $line (Exit $code)${cmd:+: $cmd}."
   err "--- Diagnose (letzte 30 Zeilen) ---"
-  tail -n 30 /tmp/hausbauplan-install.log 2>/dev/null >&2 || true
+  tail -n 30 "$LOG_FILE" 2>/dev/null >&2 || true
   err "--- pct status ---"
   [ -n "${CTID:-}" ] && pct status "$CTID" >&2 2>/dev/null || true
-  err "--- Vollständiges Log: /tmp/hausbauplan-install.log"
+  err "--- Vollständiges Log: $LOG_FILE"
   err "--- Tipp: mit 'bash -x' ausführen für ein komplettes Trace: $ONE_LINER"
   exit "$code"
 }
-trap 'on_error $? $LINENO' ERR
+trap 'on_error $? ${BASH_LINENO[0]:-0} "$BASH_COMMAND"' ERR
 
 usage() {
   cat <<EOF
@@ -170,8 +172,11 @@ need_cmd() {
 }
 
 find_free_id() {
+  # VMs und LXCs teilen sich den ID-Raum (100-999): `pct list` sieht nur LXC,
+  # eine vorhandene VM mit der Ziel-ID lässt pct create später scheitern
+  # (Live-Grube ProxSmartHome: ID 100 war eine VM). Darum beide Listen vereinen.
   local used id
-  used="$(pct list 2>/dev/null | awk 'NR>1 {print $1}')"
+  used="$( { pct list 2>/dev/null | awk 'NR>1 {print $1}' || true; qm list 2>/dev/null | awk 'NR>1 {print $1}' || true; } | sort -u )"
   for id in $(seq 100 999); do
     if ! grep -qx "$id" <<<"$used"; then
       echo "$id"
@@ -179,6 +184,11 @@ find_free_id() {
     fi
   done
   return 1
+}
+
+# Gehört die ID zu einer VM (QEMU)? (⟨qm status⟩ schlägt für fremde IDs fehl)
+vm_exists() {
+  command -v qm >/dev/null 2>&1 && qm status "$1" >/dev/null 2>&1
 }
 
 # Host-Architektur (WICHTIG: Template-Arch muss zum Host passen!)
@@ -325,6 +335,24 @@ for cmd in pct pveam wget curl; do
   need_cmd "$cmd"
 done
 
+# ID-Kollision VORAB prüfen (Live-Grube ProxSmartHome: die automatisch gewählte
+# ID 100 war eine VM – pct create scheiterte erst nach Template-Suche mit einem
+# kryptischen ERR-Abbruch). Klare Meldung + Ausweg statt still durchzulaufen.
+if vm_exists "$CTID"; then
+  err "Container-ID $CTID ist bereits eine VM (qm status erfolgreich)."
+  err "VMs und LXC teilen sich denselben ID-Raum – bitte andere ID wählen:"
+  err "  $ONE_LINER --id 120"
+  exit 1
+fi
+if pct status "$CTID" >/dev/null 2>&1; then
+  if [ "$(pct status "$CTID" 2>/dev/null | awk '{print $2}')" = "running" ]; then
+    err "Container $CTID existiert bereits und läuft."
+    err "Andere ID wählen ($ONE_LINER --id 120) oder mit --uninstall erst entfernen."
+    exit 1
+  fi
+  info "Container $CTID existiert (gestoppt) – wird bei der Installation ersetzt."
+fi
+
 # Template bereitstellen (arch-korrekt, Grube aus LastBook/Gladys)
 ARCH="$(host_arch)"
 # WICHTIG (Live auf ProxSmartHome): Debian-Templates tragen Versions-Suffixe,
@@ -436,6 +464,9 @@ fi
 # Template aus dem lokalen Cache beziehen (local:vztmpl/...), nicht vom Ziel-Storage.
 # WICHTIG (Live auf ProxSmartHome): pct create kennt KEIN --disk!
 # Die Root-Disk wird über --rootfs <storage>:<größe> gesetzt (z. B. local-lvm:8).
+# Fehler sauber abfangen (rc-Muster statt ERR-Kette): sonst zeigt die Diagnose
+# auf eine falsche Zeile und der eigentliche Grund geht im Rauschen unter.
+CREATE_RC=0
 pct create "$CTID" "local:vztmpl/$TEMPLATE" \
   --hostname "$CT_HOSTNAME" \
   --cores "$CORES" \
@@ -447,7 +478,18 @@ pct create "$CTID" "local:vztmpl/$TEMPLATE" \
   --features nesting=1 \
   --unprivileged 1 \
   --description "HausBauPlan (lokal, React + FastAPI) – Port $WEB_PORT" \
-  --start 1
+  --start 1 || CREATE_RC=$?
+if [ "$CREATE_RC" -ne 0 ]; then
+  err "Container $CTID konnte nicht erstellt werden (pct create, Exit $CREATE_RC)."
+  if vm_exists "$CTID"; then
+    err "Ursache: ID $CTID gehört zu einer VM. Andere ID wählen: $ONE_LINER --id 120"
+  else
+    err "Ursache vermutlich ID-Kollision oder Storage/Template – andere ID versuchen:"
+    err "  $ONE_LINER --id 120"
+  fi
+  err "Vollständiges Log: $LOG_FILE"
+  exit "$CREATE_RC"
+fi
 ok "Container $CTID erstellt."
 
 # Grube (bekannt): pct create --start 1 liefert Exit 0, auch wenn der Spawn scheitert.
