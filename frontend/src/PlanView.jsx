@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, j, num } from './api.js'
 import PointForm from './PointForm.jsx'
 
@@ -25,7 +25,17 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
   const [draftRect, setDraftRect] = useState(null)
   const [dragRoom, setDragRoom] = useState(null) // {id, dx, dy, rect}
   const [polyPts, setPolyPts] = useState([])
+  const [openPts, setOpenPts] = useState([])
+  const [openType, setOpenType] = useState('door')
   const svgRef = useRef(null)
+
+  // Etagen-Auswahl erhalten: nur (wieder) auf die erste Stufe springen, wenn
+  // die gewählte nicht (mehr) existiert – kein Remount-Verlust bei jedem Reload.
+  useEffect(() => {
+    if (levels.length && !levels.some((l) => String(l.id) === String(levelId))) {
+      setLevelId(levels[0].id)
+    }
+  }, [levels, levelId])
 
   const level = levels.find((l) => String(l.id) === String(levelId)) || levels[0]
   const levelRooms = level ? rooms.filter((r) => String(r.level_id) === String(level.id)) : []
@@ -83,7 +93,11 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
     } else if (tool === 'polygon') {
       setPolyPts((s) => [...s, [p.x, p.y]])
     } else if (tool === 'calibrate') {
-      setCalibPts((s) => [...s.slice(-1), toPx(p)].filter(Boolean).length ? [...s, toPx(p)].slice(0, 2) : [toPx(p)])
+      const px = toPx(p)
+      // Nach 2 Punkten fängt der nächste Klick eine frische Kalibrierung an
+      setCalibPts((s) => (s.length >= 2 ? [px] : [...s, px]))
+    } else if (tool === 'opening') {
+      setOpenPts((s) => (s.length >= 2 ? [[p.x, p.y]] : [...s, [p.x, p.y]]))
     }
   }
 
@@ -129,6 +143,30 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
       })
       setRunPts([]); setRunLabel(''); setTool('select'); setMsg('✔ Leitung gespeichert.'); reload()
     } catch (e) { setMsg('⚠ ' + e.message) }
+  }
+
+  const saveOpening = async () => {
+    if (openPts.length < 2) { setMsg('⚠ Zwei Punkte setzen (Anfang und Ende der Öffnung).'); return }
+    try {
+      const cur = j(level.drawing_json, {})
+      const openings = [...(Array.isArray(cur.openings) ? cur.openings : []),
+        { from: openPts[0], to: openPts[1], type: openType, level: level.name }]
+      await api.put(`/api/levels/${level.id}`, { drawing_json: JSON.stringify({ ...cur, openings }) })
+      setOpenPts([]); setTool('select'); setMsg('✔ Öffnung gespeichert.'); reload()
+    } catch (e) { setMsg('⚠ ' + e.message) }
+  }
+
+  const deleteLevel = async () => {
+    const nr = levelRooms.length
+    const np = points.filter((p) => String(p.level_id) === String(level.id)).length
+    if (!confirm(`Etage „${level.name}" löschen?\n${nr} Räume und ${np} Installationen verlieren ihre Etagen-Zuordnung (Datensätze bleiben erhalten).`)) return
+    try { await api.del(`/api/levels/${level.id}`); setMsg('✔ Etage gelöscht.'); reload() }
+    catch (e) { setMsg('⚠ ' + e.message) }
+  }
+
+  const deleteRun = async (rn) => {
+    if (!confirm(`Leitung „${rn.label || rn.category}" (${num(rn.length_m)} m) löschen?`)) return
+    try { await api.del(`/api/runs/${rn.id}`); reload() } catch (e) { setMsg('⚠ ' + e.message) }
   }
 
   const savePendingRoom = async () => {
@@ -196,11 +234,12 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
       <div className="toolbar">
         {[
           ['select', '👆 Auswahl'], ['point', '＋ Punkt setzen'], ['run', '〰 Leitung malen'],
-          ...(level.plan_mode === 'drawing' ? [['room', '▭ Raum zeichnen']] : []),
+          ...(level.plan_mode === 'drawing' ? [['room', '▭ Raum zeichnen'], ['opening', '🚪 Öffnung setzen']] : []),
           ...(level.plan_mode === 'image' ? [['polygon', '⬠ Raum umreißen']] : []),
         ].map(([key, label]) => (
-          <button key={key} className={`btn small ${tool === key ? 'primary' : ''}`} onClick={() => { setTool(key); setMsg('') }}>{label}</button>
+          <button key={key} className={`btn small ${tool === key ? 'primary' : ''}`} onClick={() => { setTool(key); setMsg(''); if (key !== 'run') setRunPts([]); if (key !== 'opening') setOpenPts([]) }}>{label}</button>
         ))}
+        <button className="btn small danger" onClick={deleteLevel} title="Etage löschen">🗑 Etage</button>
       </div>
 
       {tool === 'point' && (
@@ -233,6 +272,18 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
             <input type="number" step="0.1" value={calibDist} onChange={(e) => setCalibDist(e.target.value)} placeholder="Abstand in m" style={{ width: 130 }} />
             <button className="btn small primary" onClick={saveCalibration}>✔ Kalibrierung speichern</button>
           </>}
+        </div>
+      )}
+      {tool === 'opening' && (
+        <div className="toolbar">
+          <span className="muted">{openPts.length}/2 Punkte – Anfang und Ende der Öffnung auf der Wand anklicken.</span>
+          <select value={openType} onChange={(e) => setOpenType(e.target.value)} style={{ width: 150 }} aria-label="Öffnungsart">
+            <option value="door">🚪 Tür</option>
+            <option value="window">🪟 Fenster</option>
+            <option value="open">⬜ Durchbruch</option>
+          </select>
+          <button className="btn small" onClick={() => setOpenPts(openPts.slice(0, -1))}>↩ zurück</button>
+          <button className="btn small primary" disabled={openPts.length < 2} onClick={saveOpening}>✔ Öffnung speichern</button>
         </div>
       )}
       {tool === 'polygon' && (
@@ -298,11 +349,12 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
             const pts = j(rn.polyline_json, [])
             if (!Array.isArray(pts) || pts.length < 2) return null
             const col = meta?.run_categories?.[rn.category]?.farbe || '#fff'
-            if (!layers[RUN_LAYER[rn.category]] && rn.category !== 'electric') return null
+            if (!layers[RUN_LAYER[rn.category]]) return null
             return <polyline key={rn.id} points={pts.map((p) => `${p[0]},${p[1]}`).join(' ')} fill="none" stroke={col} strokeWidth={r * 0.35} strokeDasharray={`${r * 0.7} ${r * 0.4}`} pointerEvents="none" />
           })}
           {runPts.length > 0 && <polyline points={runPts.map((p) => `${p[0]},${p[1]}`).join(' ')} fill="none" stroke="#fff" strokeWidth={r * 0.4} pointerEvents="none" />}
           {polyPts.length > 0 && <polyline points={polyPts.map((p) => `${p[0]},${p[1]}`).join(' ')} fill="none" stroke="#f59e0b" strokeWidth={r * 0.4} pointerEvents="none" />}
+          {openPts.length > 0 && <polyline points={openPts.map((p) => `${p[0]},${p[1]}`).join(' ')} fill="none" stroke="#38bdf8" strokeWidth={r * 0.7} pointerEvents="none" />}
           {calibPts.map((p, i) => <circle key={i} cx={calibrated ? (p[0] / level.px_per_m + (level.img_x_m || 0)) : p[0]} cy={calibrated ? (p[1] / level.px_per_m + (level.img_y_m || 0)) : p[1]} r={r * 1.4} fill="#38bdf8" pointerEvents="none" />)}
           {draftRect && <rect x={Math.min(draftRect.x0, draftRect.x1)} y={Math.min(draftRect.y0, draftRect.y1)} width={Math.abs(draftRect.x1 - draftRect.x0)} height={Math.abs(draftRect.y1 - draftRect.y0)} fill="rgba(245,158,11,.2)" stroke="#f59e0b" pointerEvents="none" />}
 
@@ -332,6 +384,25 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
         Rot umrandete Punkte ({levelPoints.filter((p) => p.category === 'elektro' && !p.circuit_id && p.type !== 'board').length}) sind Elektro-Punkte ohne Stromkreis.
         {calibrated ? ` Maßstab: 1 m = ${num(level.px_per_m, 0)} px.` : ''}
       </p>
+
+      {levelRuns.length > 0 && (
+        <div className="card" style={{ padding: 0, overflowX: 'auto', marginTop: 10 }}>
+          <table>
+            <thead><tr><th>Leitung ({level.name})</th><th>Kategorie</th><th>Länge</th><th>Verlegung</th><th /></tr></thead>
+            <tbody>
+              {levelRuns.map((rn) => (
+                <tr key={rn.id}>
+                  <td><span className="chip" style={{ background: meta?.run_categories?.[rn.category]?.farbe || '#888' }}>{meta?.run_categories?.[rn.category]?.label || rn.category}</span> {rn.label || ''} {rn.cable_type && <span className="muted">· {rn.cable_type}</span>}</td>
+                  <td className="muted">{rn.category}</td>
+                  <td>{num(rn.length_m)} m</td>
+                  <td className="muted">{rn.verlegeart || ''}</td>
+                  <td><button className="btn small danger" onClick={() => deleteRun(rn)}>Löschen</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <NewLevelForm onDone={reload} />
 

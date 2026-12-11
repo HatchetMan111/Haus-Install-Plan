@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import re
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
@@ -92,7 +94,8 @@ def serve_file(full_path: str):
         raise HTTPException(403, "Zugriff verweigert.")
     if not target.is_file():
         raise HTTPException(404, "Datei nicht gefunden.")
-    return Response(target.read_bytes())
+    media, _ = mimetypes.guess_type(str(target))
+    return Response(target.read_bytes(), media_type=media or "application/octet-stream")
 
 
 # ---------------------------------------------------------------- Fotos
@@ -101,17 +104,21 @@ async def upload_photo(owner_type: str = Form(...), owner_id: int = Form(...),
                        caption: str = Form(""), file: UploadFile = File(...)):
     if owner_type not in PHOTO_OWNERS:
         raise HTTPException(400, f"owner_type muss eines von {sorted(PHOTO_OWNERS)} sein.")
+    # Owner muss existieren – sonst entstehen verwaiste Fotos ohne Bezug
+    owner_table = {"point": "points", "room": "rooms", "board": "boards",
+                   "level": "levels", "circuit": "circuits"}[owner_type]
+    if query_one(f"SELECT id FROM {owner_table} WHERE id=?", (owner_id,)) is None:
+        raise HTTPException(400, f"Zu {owner_type} gibt es keine ID {owner_id}.")
     data = await file.read()
     if not data:
         raise HTTPException(400, "Leere Datei.")
     if image_size(data) == (0, 0):
         raise HTTPException(400, "Kein lesbares Bild (PNG/JPG/WebP erwartet).")
-    stem = f"{owner_type}-{owner_id}-{slugify(Path(file.filename or 'foto').stem)}"
+    # Eindeutiger Dateiname (Zufalls-Suffix): ein Zähler kollidiert nach dem
+    # Löschen eines Fotos mit dem nächsten Upload und überschriebe eine Datei.
+    stem = f"{owner_type}-{owner_id}-{slugify(Path(file.filename or 'foto').stem)}-{uuid.uuid4().hex[:8]}"
     sub = f"fotos/{owner_type}-{owner_id}"
-    folder = UPLOAD_DIR / sub
-    folder.mkdir(parents=True, exist_ok=True)
-    n = len([p for p in folder.iterdir() if p.is_file()]) + 1
-    rel = _save_upload(data, sub, f"{stem}-{n}")
+    rel = _save_upload(data, sub, stem)
     cur = get_conn().execute(
         "INSERT INTO photos (owner_type, owner_id, path, filename, caption) VALUES (?,?,?,?,?)",
         (owner_type, owner_id, rel, Path(rel).name, caption))

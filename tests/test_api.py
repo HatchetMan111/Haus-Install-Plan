@@ -135,7 +135,7 @@ def test_obsidian_export_structure(seeded):
     assert "HausDoku/hausplan.json" in names and "HausDoku/stromkreise.csv" in names
     ov = z.read("HausDoku/00-Uebersicht.md").decode()
     assert "[[Verteiler/" in ov
-    room = [n for n in names if n.endswith("wohnen.md")][0]
+    room = [n for n in names if "/wohnen-" in n and n.endswith(".md")][0]
     assert "[[Installationen/" in z.read(room).decode()
 
 
@@ -174,3 +174,68 @@ def test_suche_und_notfall(seeded):
 def test_settings(seeded):
     seeded.put("/api/settings", json={"hausname": "Testhaus"})
     assert seeded.get("/api/settings").json()["hausname"] == "Testhaus"
+
+
+# ---------------------------------------------------------------- v1.0.2-Fixes
+def test_settings_not_polluted(seeded):
+    keys = seeded.get("/api/settings").json().keys()
+    assert "schema_version" not in keys
+
+
+def test_import_h3d_light_level_from_room(seeded):
+    # levels vorhanden, Licht OHNE level-Feld (wie das ha-house3d-Demo)
+    plan = {
+        "levels": [{"id": "eg2", "name": "Erdgeschoss II", "wallHeight": 2.5}],
+        "rooms": [{"id": "studio", "name": "Studio (Test)", "level": "eg2", "rect": [0, 0, 4, 4]}],
+        "lights": [{"id": "studio.l", "name": "Studio-Licht", "room": "studio",
+                    "type": "ceiling", "pos": [2, 2],
+                    "link": {"service": "homeassistant", "id": "light.studio_test"}}],
+    }
+    r = seeded.post("/api/import", files={"file": ("p.json", json.dumps(plan), "application/json")})
+    assert r.status_code == 200, r.text
+    pts = seeded.get("/api/points", params={"q": "light.studio_test"}).json()
+    assert len(pts) == 1 and pts[0]["level_id"] is not None, pts
+    room = [x for x in seeded.get("/api/rooms").json() if x["name"] == "Studio (Test)"][0]
+    assert pts[0]["level_id"] == room["level_id"]
+
+
+def test_photo_owner_must_exist(seeded):
+    r = seeded.post("/api/photos", data={"owner_type": "point", "owner_id": "99999"},
+                    files={"file": ("x.png", png_bytes(10, 10), "image/png")})
+    assert r.status_code == 400
+
+
+def test_photo_reupload_after_delete_does_not_overwrite(seeded):
+    pts = seeded.get("/api/points").json()
+    pid = pts[0]["id"]
+    a = png_bytes(11, 11) + b"A" * 17
+    b = png_bytes(22, 22) + b"B" * 33
+    c = png_bytes(33, 33) + b"C" * 49
+    pa = seeded.post("/api/photos", data={"owner_type": "point", "owner_id": str(pid)},
+                     files={"file": ("same.png", a, "image/png")}).json()
+    pb = seeded.post("/api/photos", data={"owner_type": "point", "owner_id": str(pid)},
+                     files={"file": ("same.png", b, "image/png")}).json()
+    seeded.delete(f"/api/photos/{pa['id']}")
+    pc = seeded.post("/api/photos", data={"owner_type": "point", "owner_id": str(pid)},
+                     files={"file": ("same.png", c, "image/png")}).json()
+    assert pc["path"] != pb["path"]
+    got_b = seeded.get(f"/api/files/{pb['path']}")
+    assert got_b.content == b, "Zweites Foto wurde durch Re-Upload überschrieben!"
+
+
+def test_point_has_photo_flag(seeded):
+    p = seeded.post("/api/points", json={"type": "sensor", "label": "Flag-Test"}).json()
+    assert p["has_photo"] in (0, False)
+    seeded.post("/api/photos", data={"owner_type": "point", "owner_id": str(p["id"])},
+                files={"file": ("f.png", png_bytes(9, 9), "image/png")})
+    got = seeded.get(f"/api/points/{p['id']}").json()
+    assert got["has_photo"] in (1, True)
+
+
+def test_export_duplicate_room_names(seeded):
+    levels = seeded.get("/api/levels").json()
+    for _ in range(2):
+        seeded.post("/api/rooms", json={"name": "Doppelraum", "level_id": levels[0]["id"]})
+    z = zipfile.ZipFile(io.BytesIO(seeded.get("/api/export/obsidian.zip").content))
+    names = [n for n in z.namelist() if "/doppelraum-" in n]
+    assert len(names) == 2, names

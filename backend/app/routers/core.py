@@ -14,7 +14,8 @@ router = APIRouter()
 
 JOINS_POINTS = """
 SELECT p.*, r.name AS room_name, l.name AS level_name,
-       c.label AS circuit_label, b.name AS board_name
+       c.label AS circuit_label, b.name AS board_name,
+       EXISTS(SELECT 1 FROM photos ph WHERE ph.owner_type='point' AND ph.owner_id=p.id) AS has_photo
 FROM points p
 LEFT JOIN rooms r ON r.id=p.room_id
 LEFT JOIN levels l ON l.id=p.level_id

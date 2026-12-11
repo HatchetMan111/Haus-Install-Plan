@@ -52,7 +52,7 @@ export default function App() {
         {msg && <div className="msg ok">{msg}</div>}
         {err && <div className="msg err">{err}</div>}
         {tab === 'start' && <StartTab data={data} reload={reload} flash={flash} jumpPoints={jumpPoints} setTab={setTab} />}
-        {tab === 'plan' && <PlanView {...data} reload={reload} openPoint={openPoint} key={data.levels.length + ':' + data.rooms.length + ':' + data.points.length} />}
+        {tab === 'plan' && <PlanView {...data} reload={reload} openPoint={openPoint} />}
         {tab === 'verteiler' && <BoardsTab data={data} reload={reload} flash={flash} openPoint={openPoint} />}
         {tab === 'punkte' && <PointsTab data={data} filter={pointFilter} setFilter={setPointFilter} openPoint={openPoint} flash={flash} />}
         {tab === 'raeume' && <RoomsTab data={data} reload={reload} flash={flash} />}
@@ -228,7 +228,7 @@ function BoardsTab({ data, reload, flash, openPoint }) {
 }
 
 function BoardForm({ initial, data, onSave, onCancel, onDelete }) {
-  const [f, setF] = useState({ name: '', room_id: '', level_id: '', position_note: '', incoming: '', ha_device_id: '', notizen: '', ...initial })
+  const [f, setF] = useState({ name: '', room_id: '', level_id: '', x_m: '', y_m: '', position_note: '', incoming: '', ha_device_id: '', notizen: '', ...initial })
   const set = (k, v) => setF({ ...f, [k]: v })
   return <FormCard title={initial.id ? 'Verteiler bearbeiten' : 'Neuer Verteiler'} onCancel={onCancel}>
     <Field label="Name *"><input value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="Hauptverteiler EG" /></Field>
@@ -237,9 +237,11 @@ function BoardForm({ initial, data, onSave, onCancel, onDelete }) {
       <Field label="Raum"><Select value={f.room_id} onChange={(v) => set('room_id', v)} options={data.rooms} /></Field>
       <Field label="Standort-Notiz"><input value={f.position_note || ''} onChange={(e) => set('position_note', e.target.value)} placeholder="Flur, rechte Wand" /></Field>
       <Field label="Zuleitung / FI-Vorlage"><input value={f.incoming || ''} onChange={(e) => set('incoming', e.target.value)} placeholder="FI EG 30 mA" /></Field>
+      <Field label="Position auf Plan x (m, optional)"><input type="number" step="0.05" value={f.x_m ?? ''} onChange={(e) => set('x_m', e.target.value)} placeholder="für ⚡-Symbol" /></Field>
+      <Field label="Position auf Plan y (m, optional)"><input type="number" step="0.05" value={f.y_m ?? ''} onChange={(e) => set('y_m', e.target.value)} placeholder="für ⚡-Symbol" /></Field>
     </div>
     <Field label="Notizen"><textarea value={f.notizen || ''} onChange={(e) => set('notizen', e.target.value)} /></Field>
-    <FormButtons onSave={() => onSave({ ...f, room_id: emptyNull(f.room_id), level_id: emptyNull(f.level_id) })} onCancel={onCancel} onDelete={onDelete} />
+    <FormButtons onSave={() => onSave({ ...f, room_id: emptyNull(f.room_id), level_id: emptyNull(f.level_id), x_m: emptyNull(f.x_m), y_m: emptyNull(f.y_m) })} onCancel={onCancel} onDelete={onDelete} />
   </FormCard>
 }
 
@@ -273,6 +275,7 @@ function PointsTab({ data, filter, setFilter, openPoint, flash }) {
     if (filter.kreis && String(p.circuit_id) !== String(filter.kreis)) return false
     if (filter.status && p.status !== filter.status) return false
     if (filter.ohneKreis && !(p.category === 'elektro' && !p.circuit_id && p.type !== 'board')) return false
+    if (filter.ohneFoto && p.has_photo) return false
     if (filter.unverifiziert && p.verified_at) return false
     if (q && !(p.label || '').toLowerCase().includes(q.toLowerCase()) && !(p.ha_entity_id || '').toLowerCase().includes(q.toLowerCase())) return false
     return true
@@ -300,8 +303,9 @@ function PointsTab({ data, filter, setFilter, openPoint, flash }) {
           {data.circuits.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
         </select>
         <label style={{ margin: 0 }}><input type="checkbox" checked={!!filter.ohneKreis} onChange={(e) => set('ohneKreis', e.target.checked)} /> nur ohne Kreis</label>
+        <label style={{ margin: 0 }}><input type="checkbox" checked={!!filter.ohneFoto} onChange={(e) => set('ohneFoto', e.target.checked)} /> nur ohne Foto</label>
         <label style={{ margin: 0 }}><input type="checkbox" checked={!!filter.unverifiziert} onChange={(e) => set('unverifiziert', e.target.checked)} /> nur unverifiziert</label>
-        {(filter.ohneKreis || filter.unverifiziert || filter.raum || filter.kreis || filter.kategorie) &&
+        {(filter.ohneKreis || filter.ohneFoto || filter.unverifiziert || filter.raum || filter.kreis || filter.kategorie) &&
           <button className="btn small" onClick={() => setFilter({})}>Filter zurücksetzen</button>}
       </div>
       <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
@@ -317,7 +321,7 @@ function PointsTab({ data, filter, setFilter, openPoint, flash }) {
                   : (p.category === 'elektro' ? <span className="chip warn">⚠ ohne Kreis</span> : <span className="muted">–</span>)}</td>
                 <td><code style={{ fontSize: '.82rem' }}>{p.ha_entity_id || ''}</code></td>
                 <td>{p.status === 'planned' ? <span className="chip plain">geplant</span> : p.status === 'removed' ? <span className="chip warn">entfernt</span> : <span className="muted">vorhanden</span>}
-                  <div className="muted">{p.verified_at ? `gesehen ${p.verified_at}` : 'nicht verifiziert'}</div></td>
+                  <div className="muted">{p.has_photo ? '📷 Foto ' : ''}{p.verified_at ? `gesehen ${p.verified_at}` : 'nicht verifiziert'}</div></td>
               </tr>
             ))}
             {filtered.length === 0 && <tr><td colSpan={6} className="muted">Keine Punkte für diese Filter.</td></tr>}

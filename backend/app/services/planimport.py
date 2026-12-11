@@ -82,8 +82,12 @@ def import_hb(data: dict) -> dict:
             "cable_type": r.get("cable_type") or "", "length_m": r.get("length_m"),
             "verlegeart": r.get("verlegeart") or "", "notizen": r.get("notizen") or "",
         })
-    return {"format": "hausbauplan", "levels": len(lmap), "rooms": len(rmap),
-            "boards": len(bmap), "circuits": len(cmap), "points": np_}
+    result = {"format": "hausbauplan", "levels": len(lmap), "rooms": len(rmap),
+              "boards": len(bmap), "circuits": len(cmap), "points": np_}
+    if any(lv.get("image_path") for lv in data.get("levels", [])):
+        result["hinweis"] = ("Grundriss-Bilder aus dem Export wurden nicht mit-importiert "
+                             "(bitte je Etage im Plan neu hochladen).")
+    return result
 
 
 def import_h3d(data: dict) -> dict:
@@ -103,19 +107,26 @@ def import_h3d(data: dict) -> dict:
         lid = _ins("levels", {"name": "Erdgeschoss", "plan_mode": "drawing", "drawing_json": "{}"})
         lmap[""] = lid
     rmap: dict[str, int] = {}
+    room_levels: dict[str, int | None] = {}
     for r in data.get("rooms", []) or []:
         rect = r.get("rect") or [0, 0, 0, 0]
         try:
             rx, ry, rw, rh = (float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
         except (TypeError, ValueError, IndexError):
             rx = ry = rw = rh = 0.0
+        # Level-Auflösung robust: explizite Etage → erste Etage als Fallback
+        # (manche ha-house3d-Pläne lassen `level` bei Räumen/Lichtern weg)
+        room_level = lmap.get(str(r.get("level", "")))
+        if room_level is None and lmap:
+            room_level = next(iter(lmap.values()))
         nid = _ins("rooms", {
             "name": r.get("name") or r.get("id") or "Raum",
-            "level_id": lmap.get(str(r.get("level", ""))),
+            "level_id": room_level,
             "rect_json": json.dumps({"x": rx, "y": ry, "w": rw, "h": rh}),
             "area_m2": round(rw * rh, 2) if rw and rh else None,
         })
         rmap[str(r.get("id", ""))] = nid
+        room_levels[str(r.get("id", ""))] = room_level
     np_ = 0
     for li in data.get("lights", []) or []:
         pos = li.get("pos") or [None, None]
@@ -128,10 +139,17 @@ def import_h3d(data: dict) -> dict:
         note = ""
         if li.get("poweredBy"):
             note = f"Versorgt laut ha-house3d-Plan durch: {li['poweredBy']}"
+        # Etage: explizit am Licht → aus dem Raum → erste Etage. Ohne das blieben
+        # Lichter aus level-losen Plänen (z. B. ha-house3d-Demo) unsichtbar im Plan.
+        light_level = lmap.get(str(li.get("level", "")))
+        if light_level is None:
+            light_level = room_levels.get(str(li.get("room", "")))
+        if light_level is None and lmap:
+            light_level = next(iter(lmap.values()))
         _ins("points", {
             "category": "elektro", "type": "light", "label": li.get("name") or "",
             "room_id": rmap.get(str(li.get("room", ""))),
-            "level_id": lmap.get(str(li.get("level", ""))),
+            "level_id": light_level,
             "x_m": px, "y_m": py, "mount_height_m": default_height("light"),
             "ha_entity_id": entity, "status": "planned", "notizen": note,
         })

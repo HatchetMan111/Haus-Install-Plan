@@ -54,7 +54,7 @@ if ! command -v node >/dev/null 2>&1 || [ "$(node -v 2>/dev/null | cut -c2- | cu
     | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg 2>/dev/null || true
   echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
     > /etc/apt/sources.list.d/nodesource.list
-  apt-get update -qq >/dev/null 2>&1 || warn "nodesource apt update fehlgeschlagen"
+  apt-get update -qq >/dev/null 2>&1 || c_warn "nodesource apt update fehlgeschlagen"
   apt-get install -y -qq nodejs >/dev/null 2>&1 || {
     c_err "Node.js-Installation fehlgeschlagen."
     exit 1

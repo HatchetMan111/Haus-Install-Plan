@@ -67,6 +67,29 @@ def _point_file(p: dict) -> str:
     return slugify(_point_name(p)) + f"-{p['id']}"
 
 
+
+def _level_file(lv: dict) -> str:
+    return slugify(lv["name"]) + f"-{lv['id']}"
+
+
+def _room_file(r: dict) -> str:
+    return slugify(r["name"]) + f"-{r['id']}"
+
+
+def _board_file(b: dict) -> str:
+    return slugify(b["name"]) + f"-{b['id']}"
+
+
+def _circuit_file(c: dict) -> str:
+    return slugify(c["label"]) + f"-{c['id']}"
+
+
+def _height(p: dict):
+    """Montagehöhe mit Typ-Standard als Fallback (wie die UI es zeigt)."""
+    if p.get("mount_height_m") is not None:
+        return p["mount_height_m"]
+    return TYPES.get(p.get("type") or "", {}).get("height", "")
+
 def _photo_rel(photo: dict) -> str:
     return f"assets/fotos/{photo['filename']}"
 
@@ -111,10 +134,10 @@ def obsidian_zip() -> bytes:
               f"Installationen: {len(data['points'])} · Leitungen: {len(data['runs'])}", "",
               "## Verteiler", ""]
         for b in data["boards"]:
-            ov.append(f"- [[Verteiler/{slugify(b['name'])}|{b['name']}]]")
+            ov.append(f"- [[Verteiler/{_board_file(b)}|{b['name']}]]")
         ov += ["", "## Etagen", ""]
         for lv in data["levels"]:
-            ov.append(f"- [[Etagen/{slugify(lv['name'])}|{lv['name']}]]")
+            ov.append(f"- [[Etagen/{_level_file(lv)}|{lv['name']}]]")
         nf = _notfall_points(data)
         if nf:
             ov += ["", "## Notfall – wichtigste Stellen", ""]
@@ -139,14 +162,14 @@ def obsidian_zip() -> bytes:
             for c in [x for x in data["circuits"] if x.get("board_id") == b["id"]]:
                 n = sum(1 for p in data["points"] if p.get("circuit_id") == c["id"])
                 lines.append(
-                    f"| [[Stromkreise/{slugify(c['label'])}|{c['label']}]] | {c.get('fi_ref') or ''} "
+                    f"| [[Stromkreise/{_circuit_file(c)}|{c['label']}]] | {c.get('fi_ref') or ''} "
                     f"| {c.get('ls_typ') or ''} | {c.get('phase') or ''} | {c.get('cable') or ''} | {n} |")
             pm = photos_md("board", b["id"])
             if pm:
                 lines += ["", "## Fotos", "", pm]
             if b.get("notizen"):
                 lines += ["", "## Notizen", "", b["notizen"]]
-            z.writestr(f"HausDoku/Verteiler/{slugify(b['name'])}.md", "\n".join(lines) + "\n")
+            z.writestr(f"HausDoku/Verteiler/{_board_file(b)}.md", "\n".join(lines) + "\n")
 
         # -- Stromkreise -----------------------------------------------------
         for c in data["circuits"]:
@@ -156,7 +179,7 @@ def obsidian_zip() -> bytes:
                          kabel=c.get("cable", "")),
                      "", f"# Stromkreis: {c['label']}", ""]
             if b:
-                lines.append(f"Verteiler: [[Verteiler/{slugify(b['name'])}|{b['name']}]]")
+                lines.append(f"Verteiler: [[Verteiler/{_board_file(b)}|{b['name']}]]")
             if c.get("consumers_note"):
                 lines.append(f"Verbraucher: {c['consumers_note']}")
             lines += ["", "## Installationen an diesem Kreis", ""]
@@ -166,7 +189,7 @@ def obsidian_zip() -> bytes:
                              + (f" ({rname})" if rname else ""))
             if c.get("notizen"):
                 lines += ["", "## Notizen", "", c["notizen"]]
-            z.writestr(f"HausDoku/Stromkreise/{slugify(c['label'])}.md", "\n".join(lines) + "\n")
+            z.writestr(f"HausDoku/Stromkreise/{_circuit_file(c)}.md", "\n".join(lines) + "\n")
 
         # -- Etagen ----------------------------------------------------------
         for lv in data["levels"]:
@@ -177,7 +200,7 @@ def obsidian_zip() -> bytes:
                 lines.append("")
             lines += ["## Räume", ""]
             for r in [x for x in data["rooms"] if x.get("level_id") == lv["id"]]:
-                lines.append(f"- [[Raeume/{slugify(r['name'])}|{r['name']}]]"
+                lines.append(f"- [[Raeume/{_room_file(r)}|{r['name']}]]"
                              + (f" ({r['area_m2']} m²)" if r.get("area_m2") else ""))
             lines += ["", "## Installationen", ""]
             for p in [x for x in data["points"] if x.get("level_id") == lv["id"]]:
@@ -186,7 +209,7 @@ def obsidian_zip() -> bytes:
             pm = photos_md("level", lv["id"])
             if pm:
                 lines += ["", "## Fotos", "", pm]
-            z.writestr(f"HausDoku/Etagen/{slugify(lv['name'])}.md", "\n".join(lines) + "\n")
+            z.writestr(f"HausDoku/Etagen/{_level_file(lv)}.md", "\n".join(lines) + "\n")
 
         # -- Räume -----------------------------------------------------------
         for r in data["rooms"]:
@@ -195,7 +218,7 @@ def obsidian_zip() -> bytes:
                          area_id=r.get("ha_area_id", ""), m2=r.get("area_m2") or ""),
                      "", f"# {r['name']}", ""]
             if lv:
-                lines.append(f"Etage: [[Etagen/{slugify(lv['name'])}|{lv['name']}]]")
+                lines.append(f"Etage: [[Etagen/{_level_file(lv)}|{lv['name']}]]")
             if r.get("area_m2"):
                 lines.append(f"Fläche: {r['area_m2']} m²")
             lines += ["", "## Installationen", "",
@@ -205,14 +228,14 @@ def obsidian_zip() -> bytes:
                 lines.append(
                     f"| [[Installationen/{_point_file(p)}|{_point_name(p)}]] "
                     f"| {TYPES.get(p.get('type') or '', {}).get('label', p.get('type') or '')} "
-                    f"| {('[[Stromkreise/' + slugify(circ['label']) + '|' + circ['label'] + ']]') if circ else '–'} "
+                    f"| {('[[Stromkreise/' + _circuit_file(circ) + '|' + circ['label'] + ']]') if circ else '–'} "
                     f"| {p.get('ha_entity_id') or ''} | {p.get('mount_height_m') if p.get('mount_height_m') is not None else ''} |")
             pm = photos_md("room", r["id"])
             if pm:
                 lines += ["", "## Fotos", "", pm]
             if r.get("notizen"):
                 lines += ["", "## Notizen", "", r["notizen"]]
-            z.writestr(f"HausDoku/Raeume/{slugify(r['name'])}.md", "\n".join(lines) + "\n")
+            z.writestr(f"HausDoku/Raeume/{_room_file(r)}.md", "\n".join(lines) + "\n")
 
         # -- Installationen --------------------------------------------------
         for p in data["points"]:
@@ -226,20 +249,20 @@ def obsidian_zip() -> bytes:
                          typ=p.get("type", ""), etage=lv.get("name", ""), raum=r.get("name", ""),
                          entity_id=p.get("ha_entity_id", ""), device_id=p.get("ha_device_id", ""),
                          stromkreis=circ.get("label", ""), verteiler=bd.get("name", ""),
-                         hoehe_m=p.get("mount_height_m") if p.get("mount_height_m") is not None else "",
+                         hoehe_m=_height(p),
                          status=p.get("status", ""), verifiziert=p.get("verified_at", "")),
                      "", f"# {_point_name(p)}", "",
                      f"- Typ: {t.get('label', p.get('type') or '')}"
                      + (f" ({p['variant']})" if p.get("variant") else ""),
                      f"- Kategorie: {t.get('category_label', p.get('category', ''))}"]
             if r:
-                lines.append(f"- Raum: [[Raeume/{slugify(r['name'])}|{r['name']}]]")
+                lines.append(f"- Raum: [[Raeume/{_room_file(r)}|{r['name']}]]")
             if lv and not r:
-                lines.append(f"- Etage: [[Etagen/{slugify(lv['name'])}|{lv['name']}]]")
+                lines.append(f"- Etage: [[Etagen/{_level_file(lv)}|{lv['name']}]]")
             if circ:
-                lines.append(f"- Stromkreis: [[Stromkreise/{slugify(circ['label'])}|{circ['label']}]]")
+                lines.append(f"- Stromkreis: [[Stromkreise/{_circuit_file(circ)}|{circ['label']}]]")
             if bd:
-                lines.append(f"- Verteiler: [[Verteiler/{slugify(bd['name'])}|{bd['name']}]]")
+                lines.append(f"- Verteiler: [[Verteiler/{_board_file(bd)}|{bd['name']}]]")
             if p.get("ha_entity_id"):
                 lines.append(f"- Home Assistant: `{p['ha_entity_id']}`")
             if p.get("mount_height_m") is not None:
@@ -274,7 +297,7 @@ def obsidian_zip() -> bytes:
               levels.get(p.get("level_id") or 0, {}).get("name", ""),
               rooms.get(p.get("room_id") or 0, {}).get("name", ""),
               circuits.get(p.get("circuit_id") or 0, {}).get("label", ""),
-              p.get("ha_entity_id", ""), p.get("mount_height_m") or "", p.get("status", ""), p.get("verified_at", "")]
+              p.get("ha_entity_id", ""), _height(p), p.get("status", ""), p.get("verified_at", "")]
              for p in data["points"]]))
     return buf.getvalue()
 

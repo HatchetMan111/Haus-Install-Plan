@@ -196,14 +196,13 @@ def init_db() -> None:
         for key, wert in (
             ("hausname", "Mein Haus"),
             ("ha_basis_url", ""),
-            ("schema_version", "1"),
         ):
             conn.execute(
                 "INSERT OR IGNORE INTO settings (schluessel, wert) VALUES (?,?)", (key, wert)
             )
-            conn.execute(
-                "INSERT OR IGNORE INTO meta (schluessel, wert) VALUES (?,?)", (key, wert)
-            )
+        conn.execute(
+            "INSERT OR IGNORE INTO meta (schluessel, wert) VALUES ('schema_version','1')"
+        )
         conn.commit()
     finally:
         conn.close()

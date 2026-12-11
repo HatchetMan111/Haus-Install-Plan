@@ -170,7 +170,7 @@ export default function PointForm({ initial, rooms, levels, circuits, boards, me
       {initial?.id && (
         <>
           <label>Fotos</label>
-          <input type="file" accept="image/*" onChange={(e) => uploadPhoto(e.target.files?.[0])} />
+          <input type="file" accept="image/*" onChange={(e) => { uploadPhoto(e.target.files?.[0]); e.target.value = '' }} />
           <div className="photos">
             {photos.map((p) => (
               <figure key={p.id}>

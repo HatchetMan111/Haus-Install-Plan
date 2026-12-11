@@ -73,6 +73,10 @@ if STATIC_DIR.exists() and (STATIC_DIR / "index.html").exists():
 
     @app.get("/{full_path:path}")
     def spa(full_path: str):
+        # Unbekannte API-Pfade als JSON-404 statt SPA-Fallback (sonst liefert
+        # z. B. ein Tippfehler in /api/... eine HTML-Seite mit Status 200)
+        if full_path.startswith("api/"):
+            return JSONResponse({"detail": "Endpunkt nicht gefunden."}, status_code=404)
         candidate = STATIC_DIR / full_path
         if full_path and candidate.is_file() and ".." not in full_path:
             return FileResponse(candidate)
