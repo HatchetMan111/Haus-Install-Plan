@@ -93,7 +93,7 @@ def get_settings():
 
 @router.put("/api/settings")
 def put_settings(body: dict = Body(...)):
-    allowed = {"hausname", "ha_basis_url"}
+    allowed = {"hausname", "ha_basis_url", "ui_einfach"}
     for k, v in body.items():
         if k in allowed:
             execute("INSERT OR REPLACE INTO settings (schluessel, wert) VALUES (?,?)", (k, str(v)))

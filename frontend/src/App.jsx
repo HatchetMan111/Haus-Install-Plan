@@ -4,9 +4,9 @@ import PointForm from './PointForm.jsx'
 import PlanView from './PlanView.jsx'
 
 const TABS = [
-  ['start', '🏠 Übersicht'], ['plan', '🗺️ Plan'], ['verteiler', '⚡ Verteiler'],
-  ['punkte', '🔌 Installationen'], ['raeume', '🚪 Räume'], ['rundgang', '📋 Rundgang'],
-  ['notfall', '🚨 Notfall & Suche'], ['daten', '💾 Daten & Export'],
+  ['start', '🏠 Mein Haus'], ['plan', '🗺️ Grundriss'], ['verteiler', '⚡ Sicherungskasten'],
+  ['punkte', '🔌 Alles im Haus'], ['raeume', '🚪 Zimmer'], ['rundgang', '📋 Zimmer-Rundgang'],
+  ['familie', '📖 Familien-Buch'], ['notfall', '🚨 Notfall-Hilfe'], ['daten', '💾 Weitergeben & Teilen'],
 ]
 
 export default function App() {
@@ -41,7 +41,7 @@ export default function App() {
     <div>
       <header className="app">
         <h1>🏠 HausBauPlan</h1>
-        <div className="sub">{data.settings?.hausname || 'Mein Haus'} · Bau- &amp; Elektro-Doku · lokal</div>
+        <div className="sub">{data.settings?.hausname || 'Mein Haus'} · Strom, Wasser &amp; Heizung – für die Familie festgehalten · bleibt privat auf eurem Server</div>
         <nav className="tabs">
           {TABS.map(([k, label]) => (
             <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
@@ -52,13 +52,14 @@ export default function App() {
         {msg && <div className="msg ok">{msg}</div>}
         {err && <div className="msg err">{err}</div>}
         {tab === 'start' && <StartTab data={data} reload={reload} flash={flash} jumpPoints={jumpPoints} setTab={setTab} />}
-        {tab === 'plan' && <PlanView {...data} reload={reload} openPoint={openPoint} />}
+        {tab === 'plan' && <PlanView {...data} reload={reload} openPoint={openPoint} einfach={data.settings?.ui_einfach === '1'} />}
         {tab === 'verteiler' && <BoardsTab data={data} reload={reload} flash={flash} openPoint={openPoint} />}
         {tab === 'punkte' && <PointsTab data={data} filter={pointFilter} setFilter={setPointFilter} openPoint={openPoint} flash={flash} />}
         {tab === 'raeume' && <RoomsTab data={data} reload={reload} flash={flash} />}
         {tab === 'rundgang' && <WalkTab data={data} openPoint={openPoint} />}
+        {tab === 'familie' && <FamilyBookTab data={data} />}
         {tab === 'notfall' && <EmergencyTab data={data} openPoint={openPoint} setTab={setTab} />}
-        {tab === 'daten' && <DataTab data={data} reload={reload} flash={flash} />}
+        {tab === 'daten' && <DataTab data={data} reload={reload} flash={flash} setTab={setTab} />}
       </main>
 
       {editingPoint && (
@@ -68,6 +69,7 @@ export default function App() {
             <p className="muted">{editingPoint.id ? `#${editingPoint.id} · ${data.meta?.types?.[editingPoint.type]?.label || editingPoint.type}` : 'Punkt anlegen (auch ohne Plan-Position möglich)'}</p>
             <PointForm
               initial={editingPoint.id ? editingPoint : editingPoint.preset}
+              einfach={data.settings?.ui_einfach === '1'}
               rooms={data.rooms} levels={data.levels} circuits={data.circuits} boards={data.boards} meta={data.meta}
               onCancel={() => setEditingPoint(null)}
               onDelete={editingPoint.id ? async () => {
@@ -75,9 +77,11 @@ export default function App() {
                 await api.del(`/api/points/${editingPoint.id}`); setEditingPoint(null); reload(); flash('Gelöscht.')
               } : null}
               onSave={async (body) => {
-                if (editingPoint.id) await api.put(`/api/points/${editingPoint.id}`, body)
-                else await api.post('/api/points', body)
-                setEditingPoint(null); reload(); flash('Gespeichert.')
+                const res = editingPoint.id
+                  ? await api.put(`/api/points/${editingPoint.id}`, body)
+                  : await api.post('/api/points', body)
+                reload(); flash('Gespeichert. Danke!')
+                return res
               }} />
           </div>
         </div>
@@ -95,8 +99,10 @@ function StartTab({ data, reload, flash, jumpPoints, setTab }) {
     <div>
       {empty && (
         <div className="card empty">
-          <div className="big">🏗️</div>
-          <p><strong>Noch keine Doku angelegt.</strong><br />Starte mit einer Beispiel-Etage oder zeichne/importiere deinen Grundriss.</p>
+          <div className="big">🏠</div>
+          <p><strong>Willkommen in deinem Haus-Buch!</strong><br />
+          Hier hältst du fest, wo alles ist: Stromkreise, Schalter, Wasserhähne &amp; Heizung –
+          damit Kinder und Enkel später nicht raten müssen. Alles bleibt privat auf deinem Server.</p>
           <div className="row" style={{ justifyContent: 'center' }}>
             <button className="btn primary" onClick={async () => { const r = await api.post('/api/demo'); reload(); flash(r.hinweis || 'Demo angelegt.') }}>Beispiel-Haus laden</button>
             <button className="btn" onClick={() => setTab('daten')}>Grundriss importieren</button>
@@ -109,7 +115,17 @@ function StartTab({ data, reload, flash, jumpPoints, setTab }) {
           .map(([lbl, n]) => <div className="tile" key={lbl}><div className="num">{n}</div><div className="lbl">{lbl}</div></div>)}
       </div>
 
-      <h2>⚠ Offene Baustellen</h2>
+      <details className="card" open={empty}>
+        <summary><strong>👋 So funktioniert's – in 3 Schritten</strong></summary>
+        <ol style={{ lineHeight: 1.7, marginBottom: 6 }}>
+          <li><strong>Zimmer anlegen</strong> (Tab 🚪 Zimmer) – z. B. Wohnzimmer, Küche, Bad.</li>
+          <li><strong>Zimmer für Zimmer durchgehen</strong> (Tab 📋 Zimmer-Rundgang): antippen, was du siehst, Foto dazu – dauert ca. 2 Minuten pro Zimmer.</li>
+          <li><strong>Sicherungskasten eintragen</strong> (Tab ⚡): welcher Schalter zu welchem Zimmer gehört.</li>
+        </ol>
+        <p className="muted">Fertig? Im Tab 📖 Familien-Buch kannst du alles als Heft drucken und weitergeben. Der 🧱-Modus für Technik-Fans (Entity-IDs etc.) lässt sich unter 💾 Weitergeben &amp; Teilen abschalten („Einfach-Modus“).</p>
+      </details>
+
+      <h2>⚠ Noch offen</h2>
       <div className="grid">
         <button className="tile warn_tile" onClick={() => jumpPoints({ ohneKreis: true })}>
           <div className="num" style={{ color: '#fbbf24' }}>{s.offen.ohne_stromkreis}</div>
@@ -172,7 +188,16 @@ function BoardsTab({ data, reload, flash, openPoint }) {
 
   return (
     <div>
-      <div className="row spread"><h2 style={{ margin: 0 }}>⚡ Verteiler &amp; Stromkreise</h2>
+      <details className="card">
+        <summary><strong>💡 Was bedeuten FI und LS? (Klick zum Aufklappen)</strong></summary>
+        <p className="muted" style={{ lineHeight: 1.65 }}>
+          <strong>FI-Schutzschalter</strong> (auch RCD): schaltet den Strom ab, wenn irgendwo Strom „entweicht“ –
+          lebenswichtig bei Wasser im Spiel. <strong>LS-Schalter</strong> (Sicherung, z. B. B16): schützt die Leitung,
+          wenn zu viel Strom fließt, und löst dann aus. Im Kasten steht auf jedem Schalter, was er ist –
+          einfach abschreiben, fertig. Welches Zimmer an welchem Kreis hängt, trägst du bei den Punkten
+          (🔌 Alles im Haus) ein.</p>
+      </details>
+      <div className="row spread"><h2 style={{ margin: 0 }}>⚡ Sicherungskasten &amp; Stromkreise</h2>
         <button className="btn small primary" onClick={() => setBoardForm({})}>+ Verteiler</button></div>
       {data.boards.length === 0 && <p className="muted">Noch keine Verteiler angelegt – z. B. „Hauptverteiler EG“ im Flur.</p>}
       {data.boards.map((b) => {
@@ -508,8 +533,111 @@ function EmergencyTab({ data, openPoint, setTab }) {
   )
 }
 
+
+// ------------------------------------------------------------------ Familien-Buch
+function FamilyBookTab({ data }) {
+  const [photos, setPhotos] = useState([])
+  useEffect(() => { api.get('/api/photos').then(setPhotos).catch(() => {}) }, [])
+  const types = data.meta?.types || {}
+  const byPoint = {}
+  photos.filter((ph) => ph.owner_type === 'point').forEach((ph) => { (byPoint[ph.owner_id] = byPoint[ph.owner_id] || []).push(ph) })
+  const roomOf = (id) => data.rooms.find((r) => r.id === id)
+  const circuitOf = (id) => data.circuits.find((c) => c.id === id)
+  const notfall = data.points.filter((x) => ['shutoff', 'meter', 'boiler', 'manifold'].includes(x.type))
+  const noRoom = data.points.filter((x) => !x.room_id)
+  const haus = data.settings?.hausname || 'Mein Haus'
+  const stand = new Date().toLocaleDateString('de-DE', { day: '2-digit', month: 'long', year: 'numeric' })
+
+  const pointLine = (x) => (
+    <li key={x.id}>
+      <strong>{types[x.type]?.symbol} {x.label || types[x.type]?.label}</strong>
+      <span className="muted"> – {types[x.type]?.label}{x.variant ? ` (${x.variant})` : ''}
+        {x.mount_height_m != null ? `, ${num(x.mount_height_m)} m hoch` : ''}
+        {x.circuit_id && circuitOf(x.circuit_id) ? `, Stromkreis: ${circuitOf(x.circuit_id).label}` : ''}
+        {x.verified_at ? `, gesehen am ${x.verified_at}` : ''}</span>
+      {x.notizen && <div>{x.notizen}</div>}
+      {(byPoint[x.id] || []).map((ph) => <img key={ph.id} className="buch-foto" src={`/api/files/${ph.path}`} alt="" />)}
+    </li>
+  )
+
+  return (
+    <div className="buch">
+      <div className="card no-print">
+        <div className="row spread">
+          <strong>📖 Das Familien-Buch – zum Drucken &amp; Weitergeben</strong>
+          <span className="row">
+            <button className="btn primary" onClick={() => window.print()}>🖨️ Drucken / PDF speichern</button>
+            <a className="btn" href="/api/export/obsidian.zip">🔗 Obsidian-Paket</a>
+          </span>
+        </div>
+        <p className="muted" style={{ marginBottom: 0 }}>Dieses Heft kannst du ausdrucken und der nächsten Generation in die Hand geben –
+        oder als PDF weglegen. Es wird aus deinen Einträgen erstellt und ist immer auf dem neuesten Stand.</p>
+      </div>
+
+      <h2 style={{ fontSize: '1.5rem' }}>📖 Unser Haus-Buch: {haus}</h2>
+      <p>Stand: {stand} · Festgehalten mit HausBauPlan – alles Wissen über Strom, Wasser und Heizung an einem Ort.</p>
+
+      <div className="card buch-notfall">
+        <h3 style={{ marginTop: 0 }}>🚨 Im Notfall – das Wichtigste zuerst</h3>
+        {data.boards.map((b) => (
+          <p key={b.id}><strong>⚡ Sicherungskasten „{b.name}“</strong>
+            {roomOf(b.room_id) ? ` im ${roomOf(b.room_id).name}` : ''}{b.position_note ? ` – ${b.position_note}` : ''}</p>
+        ))}
+        {notfall.map((x) => (
+          <p key={x.id}><strong>{types[x.type]?.symbol} {x.label || types[x.type]?.label}</strong>
+            <span className="muted"> – {roomOf(x.room_id)?.name || ''}{x.variant ? ` (${x.variant})` : ''}</span></p>
+        ))}
+        {data.boards.length === 0 && notfall.length === 0 && <p className="muted">Noch nichts eingetragen – trage Sicherungskasten und Wasser-Hauptabsperrung zuerst ein (📋 Zimmer-Rundgang).</p>}
+      </div>
+
+      {data.boards.map((b) => (
+        <div className="card" key={b.id}>
+          <h3 style={{ marginTop: 0 }}>⚡ {b.name}</h3>
+          <p className="muted">{b.position_note}{b.incoming ? ` · Zuleitung: ${b.incoming}` : ''}</p>
+          <table>
+            <thead><tr><th>Stromkreis</th><th>Schutz (FI / Sicherung)</th><th>Kabel</th><th>Wofür</th></tr></thead>
+            <tbody>
+              {data.circuits.filter((c) => c.board_id === b.id).map((c) => (
+                <tr key={c.id}><td><strong>{c.label}</strong></td>
+                  <td>{[c.fi_ref, c.ls_typ].filter(Boolean).join(' · ') || '–'}</td>
+                  <td>{c.cable || '–'}</td><td>{c.consumers_note || '–'}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+
+      {data.levels.map((lv) => (
+        <div key={lv.id}>
+          <h3>{lv.name}</h3>
+          {data.rooms.filter((r) => r.level_id === lv.id).map((r) => {
+            const pts = data.points.filter((x) => x.room_id === r.id)
+            return (
+              <div className="card" key={r.id}>
+                <h4 style={{ marginTop: 0 }}>🚪 {r.name}{r.area_m2 ? <span className="muted"> ({num(r.area_m2)} m²)</span> : ''}</h4>
+                {pts.length ? <ul style={{ lineHeight: 1.6, paddingLeft: 18 }}>{pts.map(pointLine)}</ul>
+                  : <p className="muted">Hier ist noch nichts erfasst.</p>}
+                {r.notizen && <p className="muted">{r.notizen}</p>}
+              </div>
+            )
+          })}
+        </div>
+      ))}
+
+      {noRoom.length > 0 && (
+        <div className="card">
+          <h4 style={{ marginTop: 0 }}>Ohne Zimmer-Zuordnung</h4>
+          <ul style={{ lineHeight: 1.6, paddingLeft: 18 }}>{noRoom.map(pointLine)}</ul>
+        </div>
+      )}
+
+      <p className="muted">Erstellt am {stand} mit HausBauPlan. Alle Angaben ohne Gewähr – im Zweifel trägt die nächste Generation einfach ein „gesehen am“-Datum nach.</p>
+    </div>
+  )
+}
+
 // ------------------------------------------------------------------ Daten
-function DataTab({ data, reload, flash }) {
+function DataTab({ data, reload, flash, setTab }) {
   const [hausname, setHausname] = useState(data.settings?.hausname || '')
   const [importResult, setImportResult] = useState('')
   useEffect(() => { setHausname(data.settings?.hausname || '') }, [data.settings?.hausname])
@@ -549,6 +677,18 @@ function DataTab({ data, reload, flash }) {
         <p className="muted" style={{ marginTop: 0 }}>Erkannte Formate: <strong>hausbauplan.json</strong> (eigener Export) und <strong>ha-house3d-Pläne</strong> (levels/rooms/lights, z. B. aus Sweet Home 3D konvertiert). Import legt neue Datensätze an, nichts wird überschrieben.</p>
         <input type="file" accept=".json,application/json" onChange={(e) => doImport(e.target.files?.[0])} />
         {importResult && <div className="msg info" style={{ marginTop: 10 }}>{importResult}</div>}
+      </div>
+
+      <h2>📖 Für die Familie</h2>
+      <div className="card">
+        <label style={{ display: 'flex', gap: 10, alignItems: 'center', color: 'var(--text)', fontSize: '1rem', marginTop: 0 }}>
+          <input type="checkbox" checked={data.settings?.ui_einfach === '1'}
+            onChange={async (e) => { await api.put('/api/settings', { ui_einfach: e.target.checked ? '1' : '0' }); reload(); flash(e.target.checked ? 'Einfach-Modus an: Technik-Felder sind versteckt.' : 'Einfach-Modus aus: alle Felder sichtbar.') }} />
+          <span><strong>Einfach-Modus</strong> – versteckt Technik-Felder (Home-Assistant-IDs, Plan-Koordinaten). Ideal, wenn die Familie das Haus-Buch weiterpflegt.</span>
+        </label>
+        <div className="row" style={{ marginTop: 10 }}>
+          <button className="btn primary" onClick={() => setTab('familie')}>📖 Familien-Buch öffnen &amp; drucken</button>
+        </div>
       </div>
 
       <h2>⚙️ Einstellungen</h2>

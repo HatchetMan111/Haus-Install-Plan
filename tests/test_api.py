@@ -239,3 +239,26 @@ def test_export_duplicate_room_names(seeded):
     z = zipfile.ZipFile(io.BytesIO(seeded.get("/api/export/obsidian.zip").content))
     names = [n for n in z.namelist() if "/doppelraum-" in n]
     assert len(names) == 2, names
+
+
+def test_einfach_mode_setting(seeded):
+    r = seeded.put("/api/settings", json={"ui_einfach": "1"})
+    assert r.status_code == 200 and r.json()["ui_einfach"] == "1"
+    seeded.put("/api/settings", json={"ui_einfach": "0"})
+    assert seeded.get("/api/settings").json()["ui_einfach"] == "0"
+
+
+def test_ensure_dirs_parallel_safe(seeded):
+    # Regression: parallele Requests dürfen sich nicht gegenseitig die
+    # Schreib-Probe löschen (Live-Fund: intermittente 500er auf /api/runs).
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.config import ensure_dirs
+
+    def run(_):
+        for _i in range(30):
+            ensure_dirs()
+        return True
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        assert all(ex.map(run, range(8)))

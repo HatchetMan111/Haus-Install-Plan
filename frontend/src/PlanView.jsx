@@ -8,7 +8,7 @@ const RUN_LAYER = { electric: 'elektro', water: 'wasser', heating: 'heizung', ne
  * Planansicht je Etage: Bildmodus (mit Kalibrierung) ODER Zeichenmodus (Rechteck-Räume).
  * Positionen immer in Metern. Layer: Elektro/Wasser/Heizung/Netzwerk/SmartHome + Leitungen.
  */
-export default function PlanView({ levels, rooms, points, runs, boards, circuits, meta, reload, openPoint }) {
+export default function PlanView({ levels, rooms, points, runs, boards, circuits, meta, reload, openPoint, einfach = false }) {
   const [levelId, setLevelId] = useState(levels[0]?.id || '')
   const [layers, setLayers] = useState({ elektro: true, wasser: true, heizung: true, netzwerk: true, smarthome: true, runs: true })
   const [tool, setTool] = useState('select') // select|point|run|room|polygon|calibrate
@@ -413,12 +413,13 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
             <p className="muted">Position x={num(pending.x_m)} m · y={num(pending.y_m)} m auf {level.name}</p>
             <PointForm
               initial={{ type: pointType, level_id: level.id, x_m: pending.x_m, y_m: pending.y_m }}
+              einfach={einfach}
               rooms={rooms} levels={levels} circuits={circuits} boards={boards} meta={meta}
               onCancel={() => setPending(null)}
               onSave={async (body) => {
                 const created = await api.post('/api/points', body)
-                setPending(null); setTool('select'); reload()
-                if (created?.id) openPoint({ ...created, room_name: rooms.find((x) => x.id === created.room_id)?.name, level_name: level.name })
+                setTool('select'); reload()
+                return created
               }} />
           </div>
         </div>

@@ -9,7 +9,7 @@ Export als Obsidian-Markdown-Paket (1 Datei je Objekt, mit `[[Links]]`).
 Frontend: **React + Vite** · Backend: **Python/FastAPI + SQLite**
 · Web-UI: **http://<LXC-IP>:8145** · Basis: Debian 13 LXC (unprivilegiert, 2 vCPU / 2 GB / 8 GB)
 
-> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.0.2** · Lizenz MIT (siehe §6)
+> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.0.3** · Lizenz MIT (siehe §6)
 
 > Hintergrund: Kein vorhandenes Tool dokumentiert Verdrahtung, Sicherungskasten oder
 > Schalter-Positionen. HausBauPlan schließt genau diese Lücke und ist bewusst als
@@ -67,9 +67,11 @@ bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --uninstall
 | **Übersicht** | Zähler, Verteiler-Übersicht, Zuletzt erfasst, **Offene Baustellen** (Punkte ohne Stromkreis / ohne Foto / nie verifiziert) |
 | **Plan je Etage** | Zwei Modi, eine Koordinatenwelt (Meter): **Bild** (Grundriss hochladen, mit 2-Punkt-Kalibrierung auf echten Maßstab bringen, Punkte draufsetzen) oder **Zeichnen** (Rechteck-Räume ziehen/verschieben, Türen/Fenster). Layer für Elektro/Wasser/Heizung/Netzwerk/SmartHome/Leitungen |
 | **Verteiler** | Sicherungskasten-Ansicht: Verteiler anlegen, Stromkreise mit FI-Gruppe, LS-Typ, Phase, Kabel – Punkte pro Kreis auflisten |
-| **Installationen** | Alle Einbaupunkte mit Kategorie/Typ (Schalter, Steckdose, Licht, Abzweigdose, Absperrventil, Heizkörper, LAN, Sensor …), Montagehöhe, Variante, Status, „gesehen am“, Foto, Home-Assistant-Entity-ID, Freifeldern (Handnotizen) |
-| **Rundgang** | Raum wählen → Symbol antippen, wenn du es siehst → Formular. Der schnellste Weg, ein Zimmer in Minuten zu dokumentieren |
-| **Notfall & Suche** | „Wo ist was?“: Haupt-Wasserabsperrung, Zähler, Verteiler, Heizung mit Raum, Foto und Verifizierungs-Datum – plus Volltextsuche über alles |
+| **Alles im Haus** | Alle Einbaupunkte mit Kategorie/Typ (Schalter, Steckdose, Licht, Abzweigdose, Absperrventil, Heizkörper, LAN, Sensor …), Montagehöhe, Variante, Status, „gesehen am“, Foto, Home-Assistant-Entity-ID, Freifeldern (Handnotizen) |
+| **Rundgang** | Zimmer wählen → Symbol antippen, wenn du es siehst → Foto direkt mitnehmen (Handy-Kamera) → fertig. Der schnellste Weg, ein Zimmer in Minuten zu dokumentieren |
+| **Familien-Buch** 📖 | Das Übergabe-Heft: Notfall-Seite zuerst, dann Sicherungskasten, Zimmer für Zimmer mit Fotos – **druckbar** (Browser-Drucken → PDF/Papier) für die nächste Generation |
+| **Einfach-Modus** | Schalter unter 💾 Weitergeben & Teilen: versteckt Technik-Felder (Home-Assistant-IDs, Plan-Koordinaten), damit die Familie ohne Fachjargon weiterpflegen kann |
+| **Notfall-Hilfe & Suche** | „Wo ist was?“: Haupt-Wasserabsperrung, Zähler, Verteiler, Heizung mit Raum, Foto und Verifizierungs-Datum – plus Volltextsuche über alles |
 | **Räume** | Räume je Etage, Fläche, HA-Area-ID, Rechteck-Geometrie fein einstellen |
 | **Leitungen** | Leitungswege als Polyline auf dem Plan malen (Elektro/Wasser/Heizung/Netzwerk), Länge wird aus dem Maßstab berechnet |
 | **Daten & Export** | **Obsidian-Paket (ZIP)**: `HausDoku/` mit 1 Markdown-Datei je Objekt (Frontmatter + `[[Wikilinks]]` + eingebettete Fotos/Pläne), dazu `hausbauplan.json`, `ha-house3d.json`, CSVs. Import von hausbauplan.json und ha-house3d-Plänen (z. B. aus Sweet Home 3D) |
@@ -160,6 +162,9 @@ pct exec <CTID> -- tail -f /var/log/hausbauplan.log
 - **Arch-Filter**: `pveam`-Cache enthält oft amd64 UND arm64 – der Installer wählt
   das Template passend zur Host-Architektur (`dpkg --print-architecture`), sonst
   bootet der CT nicht.
+- **Parallele Schreib-Probe (`config.ensure_dirs`):** Eine feste Probe-Datei
+  kollidierte bei parallelen Requests (die App lädt 9 Endpunkte gleichzeitig)
+  → intermittente 500er. Probe jetzt eindeutig pro Aufruf (UUID) + `missing_ok`.
 - **`warn` vs. `c_warn` in `inner.sh`:** Die Farb-Helfer heißen `c_info/c_ok/
   c_warn/c_err` – ein nacktes `warn` (fremde Vorlage) ist „command not found“
   und killt das Setup mitten im Lauf, sobald der nodesource-Fallback feuert.

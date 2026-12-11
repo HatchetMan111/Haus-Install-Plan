@@ -196,6 +196,7 @@ def init_db() -> None:
         for key, wert in (
             ("hausname", "Mein Haus"),
             ("ha_basis_url", ""),
+            ("ui_einfach", "0"),  # 1 = Einfach-Modus (versteckt HA-IDs/Koordinaten)
         ):
             conn.execute(
                 "INSERT OR IGNORE INTO settings (schluessel, wert) VALUES (?,?)", (key, wert)

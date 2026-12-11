@@ -6,7 +6,7 @@ import { api, j, today } from './api.js'
  * onSave(body) muss speichern; onDelete optional.
  * Bei bestehendem Punkt (initial.id) werden Fotos mitverwaltet.
  */
-export default function PointForm({ initial, rooms, levels, circuits, boards, meta, onSave, onCancel, onDelete }) {
+export default function PointForm({ initial, rooms, levels, circuits, boards, meta, einfach = false, onSave, onCancel, onDelete }) {
   const types = meta?.types || {}
   const categories = meta?.categories || {}
   const [f, setF] = useState(() => ({
@@ -22,6 +22,7 @@ export default function PointForm({ initial, rooms, levels, circuits, boards, me
     return Object.entries(typeof obj === 'object' && obj ? obj : {}).map(([key, value]) => ({ key, value: String(value ?? '') }))
   })
   const [photos, setPhotos] = useState([])
+  const [pendingPhotos, setPendingPhotos] = useState([]) // {file, url} – neue Punkte
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -46,6 +47,15 @@ export default function PointForm({ initial, rooms, levels, circuits, boards, me
     fd.append('owner_type', 'point'); fd.append('owner_id', String(initial.id)); fd.append('file', file)
     try { await api.upload('/api/photos', fd); loadPhotos() } catch (e) { setErr(e.message) }
   }
+  // Neue Punkte haben noch keine ID → Fotos erst sammeln (mit Vorschau),
+  // nach dem Speichern mit hochladen. So geht Fotografieren ohne Umweg.
+  const queuePhotos = (files) => {
+    const arr = [...(files || [])]
+    if (!arr.length) return
+    if (initial?.id) { arr.forEach(uploadPhoto); return }
+    setPendingPhotos((cur) => [...cur, ...arr.map((file) => ({ file, url: URL.createObjectURL(file) }))])
+  }
+  const dropPending = (i) => setPendingPhotos((cur) => cur.filter((_, x) => x !== i))
   const delPhoto = async (id) => {
     try { await api.del(`/api/photos/${id}`); loadPhotos() } catch (e) { setErr(e.message) }
   }
@@ -62,7 +72,16 @@ export default function PointForm({ initial, rooms, levels, circuits, boards, me
       for (const k of ['x_m', 'y_m', 'mount_height_m']) {
         body[k] = body[k] === '' || body[k] === null ? null : Number(body[k])
       }
-      await onSave(body)
+      const created = await onSave(body)
+      const ownerId = created?.id || initial?.id
+      if (ownerId && pendingPhotos.length) {
+        for (const ph of pendingPhotos) {
+          const fd = new FormData()
+          fd.append('owner_type', 'point'); fd.append('owner_id', String(ownerId)); fd.append('file', ph.file)
+          await api.upload('/api/photos', fd)
+        }
+      }
+      onCancel()
     } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
 
@@ -73,7 +92,7 @@ export default function PointForm({ initial, rooms, levels, circuits, boards, me
       {err && <div className="msg err">{err}</div>}
       <div className="fieldgrid">
         <div>
-          <label>Typ *</label>
+          <label>Was ist es? *</label>
           <select value={f.type} onChange={(e) => onType(e.target.value)}>
             {Object.entries(categories).map(([cat, cdef]) => (
               <optgroup key={cat} label={cdef.label}>
@@ -103,7 +122,8 @@ export default function PointForm({ initial, rooms, levels, circuits, boards, me
           </select>
         </div>
         <div>
-          <label>Stromkreis (Elektro)</label>
+          <label>Stromkreis (Sicherung)</label>
+          <div className="muted" style={{ marginBottom: 4 }}>Steht im Sicherungskasten – leer lassen geht auch, nachtragen kannst du später.</div>
           <select value={f.circuit_id ?? ''} onChange={(e) => set('circuit_id', e.target.value)}>
             <option value="">– noch nicht zugeordnet –</option>
             {circuits.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
@@ -140,20 +160,22 @@ export default function PointForm({ initial, rooms, levels, circuits, boards, me
             <button type="button" className="btn small" onClick={() => set('verified_at', today())}>Heute</button>
           </div>
         </div>
-        <div>
+        {!einfach && <div>
           <label>Position auf Plan (m)</label>
           <div className="row">
             <input type="number" step="0.05" value={f.x_m ?? ''} onChange={(e) => set('x_m', e.target.value)} placeholder="x" style={{ width: 110 }} />
             <input type="number" step="0.05" value={f.y_m ?? ''} onChange={(e) => set('y_m', e.target.value)} placeholder="y" style={{ width: 110 }} />
           </div>
-        </div>
-        <div>
+        </div>}
+        {!einfach && <div>
           <label>Home-Assistant Entity-ID</label>
           <input value={f.ha_entity_id || ''} onChange={(e) => set('ha_entity_id', e.target.value)} placeholder="light.wohnen_decke" />
-        </div>
+        </div>}
       </div>
-      <label>HA Device-ID (optional)</label>
-      <input value={f.ha_device_id || ''} onChange={(e) => set('ha_device_id', e.target.value)} placeholder="z. B. 64a1…" />
+      {!einfach && <>
+        <label>HA Device-ID (optional)</label>
+        <input value={f.ha_device_id || ''} onChange={(e) => set('ha_device_id', e.target.value)} placeholder="z. B. 64a1…" />
+      </>}
       <label>Notizen</label>
       <textarea value={f.notizen || ''} onChange={(e) => set('notizen', e.target.value)} placeholder="Was hier sonst noch wichtig ist …" />
 
@@ -167,10 +189,21 @@ export default function PointForm({ initial, rooms, levels, circuits, boards, me
       ))}
       <button type="button" className="btn small" style={{ marginTop: 8 }} onClick={() => setHf([...hf, { key: '', value: '' }])}>+ Freifeld</button>
 
-      {initial?.id && (
-        <>
-          <label>Fotos</label>
-          <input type="file" accept="image/*" onChange={(e) => { uploadPhoto(e.target.files?.[0]); e.target.value = '' }} />
+      <>
+          <label>📷 Fotos – gleich hier mitnehmen</label>
+          <div className="muted">Am Handy kannst du direkt fotografieren. Ein Foto sagt der nächsten Generation mehr als zehn Worte.</div>
+          <input type="file" accept="image/*" capture="environment" multiple
+            onChange={(e) => { queuePhotos(e.target.files); e.target.value = '' }} />
+          {pendingPhotos.length > 0 && (
+            <div className="photos">
+              {pendingPhotos.map((ph, i) => (
+                <figure key={i}>
+                  <img src={ph.url} alt="Wartendes Foto" />
+                  <button type="button" className="btn small danger" onClick={() => dropPending(i)}>Entfernen</button>
+                </figure>
+              ))}
+            </div>
+          )}
           <div className="photos">
             {photos.map((p) => (
               <figure key={p.id}>
@@ -180,7 +213,6 @@ export default function PointForm({ initial, rooms, levels, circuits, boards, me
             ))}
           </div>
         </>
-      )}
 
       <div className="row" style={{ marginTop: 16 }}>
         <button type="button" className="btn primary" disabled={busy} onClick={submit}>{busy ? 'Speichern …' : 'Speichern'}</button>
