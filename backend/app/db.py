@@ -17,9 +17,20 @@ SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
 
+CREATE TABLE IF NOT EXISTS properties (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL,
+    art         TEXT    NOT NULL DEFAULT 'Wohnhaus',  -- Wohnhaus|Scheune|Garage|Büro|Werkstatt|Sonstiges
+    notizen     TEXT    DEFAULT '',
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS levels (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL,
+    property_id INTEGER REFERENCES properties(id) ON DELETE SET NULL,  -- Gebäude (Migration s. init_db)
     sort_order  INTEGER NOT NULL DEFAULT 0,
     plan_mode   TEXT    NOT NULL DEFAULT 'none' CHECK (plan_mode IN ('none','drawing','image')),
     image_path  TEXT    DEFAULT '',
@@ -193,6 +204,21 @@ def init_db() -> None:
     conn = connect()
     try:
         conn.executescript(SCHEMA)
+        # Migration: Gebäude-Zuordnung der Etagen (Bestands-DBs haben die Spalte nicht)
+        level_cols = [r[1] for r in conn.execute("PRAGMA table_info(levels)")]
+        if "property_id" not in level_cols:
+            conn.execute(
+                "ALTER TABLE levels ADD COLUMN property_id INTEGER "
+                "REFERENCES properties(id) ON DELETE SET NULL"
+            )
+        if conn.execute("SELECT COUNT(*) FROM properties").fetchone()[0] == 0:
+            conn.execute(
+                "INSERT INTO properties (name, art) VALUES ('Mein Haus', 'Wohnhaus')"
+            )
+        conn.execute(
+            "UPDATE levels SET property_id = (SELECT MIN(id) FROM properties) "
+            "WHERE property_id IS NULL"
+        )
         for key, wert in (
             ("hausname", "Mein Haus"),
             ("ha_basis_url", ""),

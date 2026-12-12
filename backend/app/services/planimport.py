@@ -28,9 +28,24 @@ def import_hb(data: dict) -> dict:
     rmap: dict[int, int] = {}
     bmap: dict[int, int] = {}
     cmap: dict[int, int] = {}
+    pmap: dict[int, int] = {}
+    for pr in data.get("properties", []) or []:
+        nid = _ins("properties", {
+            "name": pr.get("name") or "Gebäude", "art": pr.get("art") or "Wohnhaus",
+            "notizen": pr.get("notizen") or "", "sort_order": pr.get("sort_order") or 0,
+        })
+        pmap[pr["id"]] = nid
+    default_prop = None
+    if pmap:
+        default_prop = next(iter(pmap.values()))
+    else:
+        row = get_conn().execute("SELECT MIN(id) FROM properties").fetchone()
+        default_prop = row[0] if row else None
     for lv in data.get("levels", []):
         nid = _ins("levels", {
-            "name": lv.get("name") or "Etage", "sort_order": lv.get("sort_order") or 0,
+            "name": lv.get("name") or "Etage",
+            "property_id": pmap.get(lv.get("property_id"), default_prop),
+            "sort_order": lv.get("sort_order") or 0,
             "plan_mode": "drawing" if lv.get("plan_mode") == "drawing" else "none",
             "drawing_json": lv.get("drawing_json") or "{}",
         })
@@ -82,7 +97,7 @@ def import_hb(data: dict) -> dict:
             "cable_type": r.get("cable_type") or "", "length_m": r.get("length_m"),
             "verlegeart": r.get("verlegeart") or "", "notizen": r.get("notizen") or "",
         })
-    result = {"format": "hausbauplan", "levels": len(lmap), "rooms": len(rmap),
+    result = {"format": "hausbauplan", "properties": len(pmap), "levels": len(lmap), "rooms": len(rmap),
               "boards": len(bmap), "circuits": len(cmap), "points": np_}
     if any(lv.get("image_path") for lv in data.get("levels", [])):
         result["hinweis"] = ("Grundriss-Bilder aus dem Export wurden nicht mit-importiert "

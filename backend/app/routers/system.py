@@ -106,25 +106,56 @@ def demo():
     if query_one("SELECT COUNT(*) FROM levels")[0] > 0:
         return {"hinweis": "Datenbank ist nicht leer – Demo übersprungen."}
     conn = get_conn()
-    cur = conn.execute("INSERT INTO levels (name, sort_order, plan_mode) VALUES ('Erdgeschoss', 1, 'drawing')")
-    eg = int(cur.lastrowid)
-    cur = conn.execute("INSERT INTO levels (name, sort_order, plan_mode) VALUES ('Obergeschoss', 2, 'none')")
-    og = int(cur.lastrowid)
+    # Etagen gehören zum Standard-Gebäude ("Mein Haus" aus init_db)
+    prop = conn.execute("SELECT MIN(id) FROM properties").fetchone()[0]
 
-    def room(name, level, x, y, w, h, area_id=""):
+    def level(name, sort, openings):
+        cur = conn.execute(
+            "INSERT INTO levels (name, property_id, sort_order, plan_mode, drawing_json) VALUES (?,?,?,?,?)",
+            (name, prop, sort, "drawing", json.dumps({"openings": openings}, ensure_ascii=False)))
+        return int(cur.lastrowid)
+
+    # --- Grundrisse: EG und OG sind je 10 x 7 m komplett in Räume gekachelt,
+    # --- mit Türen/Fenstern als Öffnungen auf den Wänden.
+    eg_openings = [
+        {"from": [6, 2], "to": [6, 3], "type": "door"},          # Wohnen <-> Küche
+        {"from": [2, 5], "to": [3, 5], "type": "door"},          # Wohnen -> Flur
+        {"from": [7, 5], "to": [8.5, 5], "type": "door"},        # Küche -> Flur
+        {"from": [4.5, 7], "to": [5.5, 7], "type": "door"},      # Haustür (Südwand)
+        {"from": [0, 1.5], "to": [0, 3.5], "type": "window"},    # Wohnen West
+        {"from": [7, 0], "to": [9, 0], "type": "window"},        # Küche Nord
+        {"from": [1, 7], "to": [3, 7], "type": "window"},        # Flur Süd
+    ]
+    og_openings = [
+        {"from": [1.5, 4], "to": [2.5, 4], "type": "door"},      # Schlafzimmer -> Galerie
+        {"from": [5, 4], "to": [6, 4], "type": "door"},          # Kind 1 -> Galerie
+        {"from": [8, 4], "to": [9, 4], "type": "door"},          # Büro -> Galerie
+        {"from": [0, 5.5], "to": [0, 6.5], "type": "window"},    # Bad West
+        {"from": [1, 0], "to": [3, 0], "type": "window"},        # Schlafzimmer Nord
+        {"from": [8, 0], "to": [9.5, 0], "type": "window"},      # Büro Nord
+        {"from": [4, 7], "to": [6, 7], "type": "window"},        # Galerie Süd
+    ]
+    eg = level("Erdgeschoss", 1, eg_openings)
+    og = level("Obergeschoss", 2, og_openings)
+
+    def room(name, level_id, x, y, w, h, area_id=""):
         c = conn.execute(
             "INSERT INTO rooms (name, level_id, rect_json, area_m2, ha_area_id) VALUES (?,?,?,?,?)",
-            (name, level, json.dumps({"x": x, "y": y, "w": w, "h": h}), w * h, area_id))
+            (name, level_id, json.dumps({"x": x, "y": y, "w": w, "h": h}), w * h, area_id))
         return int(c.lastrowid)
 
     wohnen = room("Wohnen", eg, 0, 0, 6, 5, "living_room")
     kueche = room("Küche", eg, 6, 0, 4, 5, "kitchen")
     flur = room("Flur", eg, 0, 5, 10, 2, "hallway")
-    bad = room("Bad", og, 0, 0, 3, 3, "bathroom")
+    schlafen = room("Schlafzimmer", og, 0, 0, 4, 4, "bedroom")
+    kind1 = room("Kind 1", og, 4, 0, 3, 4, "kids_room")
+    buero = room("Büro", og, 7, 0, 3, 4, "office")
+    bad = room("Bad", og, 0, 4, 4, 3, "bathroom")
+    galerie = room("Galerie", og, 4, 4, 6, 3, "landing")
 
     cur = conn.execute(
-        "INSERT INTO boards (name, room_id, level_id, position_note, incoming) VALUES (?,?,?,?,?)",
-        ("Hauptverteiler EG", flur, eg, "Flur, Wand neben der Haustür", "Zuleitung vom Hausanschluss, FI EG"))
+        "INSERT INTO boards (name, room_id, level_id, x_m, y_m, position_note, incoming) VALUES (?,?,?,?,?,?,?)",
+        ("Hauptverteiler EG", flur, eg, 9.6, 5.4, "Flur, Ostwand direkt hinter der Haustür", "Zuleitung vom Hausanschluss, FI EG"))
     board = int(cur.lastrowid)
 
     def circuit(label, fi, ls, phase, cable, note=""):
@@ -136,6 +167,7 @@ def demo():
     c_licht = circuit("B10 EG Licht", "FI EG", "B10", "L1", "NYM-J 3x1,5")
     c_steck = circuit("B11 EG Steckdosen", "FI EG", "B16", "L1", "NYM-J 3x2,5")
     c_herd = circuit("B12 Herd", "FI EG", "B16 3-polig", "L1-L3", "NYM-J 5x2,5", "Cerankochfeld")
+    c_og = circuit("B20 OG Licht + Steckdosen", "FI EG", "B16", "L2", "NYM-J 3x2,5")
 
     def point(typ, label, rm, lvl, x, y, circ=None, entity="", variant=""):
         b = _prep_point({"type": typ, "label": label, "room_id": rm, "level_id": lvl,
@@ -149,13 +181,37 @@ def demo():
             f"INSERT INTO points ({','.join(names)}) VALUES ({','.join('?' * len(names))})",
             [b[n] for n in names])
 
-    point("switch", "Schalter Wohnen Eingang", wohnen, eg, 0.4, 2.5, c_licht, "", "Wechsler")
+    # EG – Schalter sitzen an den Türen, Steckdosen an den Wänden
+    point("switch", "Schalter Wohnen Eingang", wohnen, eg, 2.8, 4.8, c_licht, "", "Wechsler")
     point("light", "Deckenlicht Wohnen", wohnen, eg, 3.0, 2.5, c_licht, "light.wohnen_decke")
-    point("outlet", "Steckdose neben Sofa", wohnen, eg, 2.0, 4.8, c_steck)
-    point("outlet", "Steckdose Küche Arbeitsfläche", kueche, eg, 9.6, 0.6, c_steck)
+    point("outlet", "Steckdose neben Sofa", wohnen, eg, 2.0, 4.85, c_steck)
+    point("outlet", "Steckdose Küche Arbeitsfläche", kueche, eg, 9.85, 0.6, c_steck)
     point("consumer", "Herd", kueche, eg, 7.0, 0.3, c_herd, "", "Herd")
+    point("switch", "Schalter Küche", kueche, eg, 6.3, 3.2, c_licht, "", "Ein/Aus")
     point("shutoff", "Wasser-Hauptabsperrung", flur, eg, 9.5, 6.5, None, "", "Hauptabsperrung")
     point("radiator", "Heizkörper Wohnen", wohnen, eg, 3.0, 0.2, None, "", "")
     point("sensor", "Temperatur Wohnen", wohnen, eg, 5.8, 2.5, None, "sensor.wohnen_temperatur", "Temperatur")
+    # OG
+    point("light", "Deckenlicht Schlafzimmer", schlafen, og, 2.0, 2.0, c_og, "light.schlafzimmer_decke")
+    point("radiator", "Heizkörper Schlafzimmer", schlafen, og, 2.0, 0.25, None, "", "")
+    point("outlet", "Steckdose Kind 1", kind1, og, 5.5, 3.85, c_og)
+    point("lan", "LAN-Dose Büro", buero, og, 9.85, 2.0, None, "", "CAT6A")
+    point("water_outlet", "Waschbecken Bad", bad, og, 0.6, 6.8, None, "", "Kalt+Warm")
+    point("thermostat", "Raumthermostat Galerie", galerie, og, 6.2, 4.2, None, "", "Raumthermostat smart")
+
+    def run(cat, label, lvl, pts, cable, verlege="in Wand"):
+        conn.execute(
+            "INSERT INTO runs (category, label, level_id, polyline_json, cable_type, verlegeart, length_m) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (cat, label, lvl, json.dumps(pts), cable, verlege, None))
+
+    # Leitungen: vom Verteiler (9.6, 5.4) in die Räume (Länge rechnet der Server)
+    run("electric", "Zum Wohnzimmer-Licht", eg,
+        [[9.6, 5.4], [5.3, 5.4], [3.1, 5.4], [3.0, 2.5]], "NYM-J 3x1,5")
+    run("electric", "Zur Küche (Steckdosen + Herd)", eg,
+        [[9.6, 5.4], [9.6, 0.6], [7.0, 0.35]], "NYM-J 3x2,5")
+    run("water", "Hauptleitung zur Küche", eg,
+        [[9.5, 6.5], [9.7, 6.5], [9.7, 0.8]], "Cu 22 x 1", "im Fußboden")
     conn.commit()
-    return {"ok": True, "hinweis": "Demo-Haus angelegt (2 Etagen, 4 Räume, 1 Verteiler, 3 Kreise, 8 Punkte)."}
+    return {"ok": True, "hinweis": "Demo-Haus angelegt: 2 Etagen mit Grundriss-Zeichnung (8 Räume, Türen/Fenster), "
+            "1 Verteiler mit Position, 4 Stromkreise, 15 Punkte, 3 Leitungen."}

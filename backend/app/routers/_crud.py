@@ -10,9 +10,15 @@ from ..db import execute, get_conn, query, query_one
 
 # Tabelle -> erlaubte Spalten (Whitelist gegen SQL-Injection über Feldnamen)
 TABLES: dict[str, dict] = {
+    "properties": {
+        "label": "Gebäude",
+        "cols": ["name", "art", "notizen", "sort_order"],
+        "required": ["name"],
+        "order": "sort_order, id",
+    },
     "levels": {
         "label": "Etage",
-        "cols": ["name", "sort_order", "plan_mode", "image_path", "image_w", "image_h",
+        "cols": ["name", "property_id", "sort_order", "plan_mode", "image_path", "image_w", "image_h",
                  "px_per_m", "img_x_m", "img_y_m", "img_opacity", "drawing_json"],
         "required": ["name"],
         "order": "sort_order, id",

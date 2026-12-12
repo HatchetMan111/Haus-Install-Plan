@@ -9,7 +9,7 @@ Export als Obsidian-Markdown-Paket (1 Datei je Objekt, mit `[[Links]]`).
 Frontend: **React + Vite** · Backend: **Python/FastAPI + SQLite**
 · Web-UI: **http://<LXC-IP>:8145** · Basis: Debian 13 LXC (unprivilegiert, 2 vCPU / 2 GB / 8 GB)
 
-> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.0.4** · Lizenz MIT (siehe §6)
+> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.1.0** · Lizenz MIT (siehe §6)
 
 > Hintergrund: Kein vorhandenes Tool dokumentiert Verdrahtung, Sicherungskasten oder
 > Schalter-Positionen. HausBauPlan schließt genau diese Lücke und ist bewusst als
@@ -68,6 +68,7 @@ bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --uninstall
 | **Plan je Etage** | Zwei Modi, eine Koordinatenwelt (Meter): **Bild** (Grundriss hochladen, mit 2-Punkt-Kalibrierung auf echten Maßstab bringen, Punkte draufsetzen) oder **Zeichnen** (Rechteck-Räume ziehen/verschieben, Türen/Fenster). Layer für Elektro/Wasser/Heizung/Netzwerk/SmartHome/Leitungen |
 | **Verteiler** | Sicherungskasten-Ansicht: Verteiler anlegen, Stromkreise mit FI-Gruppe, LS-Typ, Phase, Kabel – Punkte pro Kreis auflisten |
 | **Alles im Haus** | Alle Einbaupunkte mit Kategorie/Typ (Schalter, Steckdose, Licht, Abzweigdose, Absperrventil, Heizkörper, LAN, Sensor …), Montagehöhe, Variante, Status, „gesehen am“, Foto, Home-Assistant-Entity-ID, Freifeldern (Handnotizen) |
+| **Mehrere Gebäude** 🏘️ | Haupthaus, Scheune, Garage & Co. getrennt dokumentieren (Auswahl oben im Kopfbereich), am Ende per „Zusammenführen“ zu einem Anwesen verschmelzen – Etagen wechseln ins Ziel-Gebäude, nichts geht verloren |
 | **Rundgang** | Zimmer wählen → Symbol antippen, wenn du es siehst → Foto direkt mitnehmen (Handy-Kamera) → fertig. Der schnellste Weg, ein Zimmer in Minuten zu dokumentieren |
 | **Familien-Buch** 📖 | Das Übergabe-Heft: Notfall-Seite zuerst, dann Sicherungskasten, Zimmer für Zimmer mit Fotos – **druckbar** (Browser-Drucken → PDF/Papier) für die nächste Generation |
 | **Einfach-Modus** | Schalter unter 💾 Weitergeben & Teilen: versteckt Technik-Felder (Home-Assistant-IDs, Plan-Koordinaten), damit die Familie ohne Fachjargon weiterpflegen kann |
@@ -82,8 +83,9 @@ ab da liegen alle Punkte und Leitungslängen in echten Metern und sind mit dem
 Zeichenmodus (z. B. importierten ha-house3d-Plänen) kompatibel.
 
 **Beispiel-Haus:** Bei leerer Datenbank (Übersicht oder Daten-Tab) mit einem Klick
-Demo-Daten laden (2 Etagen, 4 Räume, Verteiler, 3 Stromkreise, 8 Punkte) –
- ideal zum Ausprobieren, danach einfach die echten Daten aufnehmen.
+Demo-Daten laden – ein komplettes Haus mit **Grundriss-Zeichnung** (EG + OG,
+Räume, Türen/Fenster, Verteiler-Position, Leitungen), 4 Stromkreise, 15 Punkte –
+ideal zum Ausprobieren, danach einfach die echten Daten aufnehmen.
 
 ---
 

@@ -46,8 +46,8 @@ def test_health(client):
 
 def test_stats_empty_then_demo(seeded):
     s = seeded.get("/api/stats").json()
-    assert s["levels"] == 2 and s["rooms"] == 4 and s["boards"] == 1 and s["circuits"] == 3
-    assert s["points"] == 8
+    assert s["levels"] == 2 and s["rooms"] == 8 and s["boards"] == 1 and s["circuits"] == 4
+    assert s["points"] == 15 and s["runs"] == 3
     # Demo-Energie-Zuordnung: alle Elektro-Punkte haben einen Kreis, keiner verifiziert-fehlt
     assert s["offen"]["ohne_stromkreis"] == 0
     assert s["offen"]["unverifiziert"] == 0
@@ -262,3 +262,59 @@ def test_ensure_dirs_parallel_safe(seeded):
 
     with ThreadPoolExecutor(max_workers=8) as ex:
         assert all(ex.map(run, range(8)))
+
+
+# ---------------------------------------------------------------- v1.1.0 Gebäude
+def test_properties_default_and_crud(seeded):
+    props = seeded.get("/api/properties").json()
+    assert any(pr["name"] == "Mein Haus" for pr in props)
+    default = [pr for pr in props if pr["name"] == "Mein Haus"][0]
+    assert default["level_count"] >= 2  # Demo-Etagen sind zugeordnet (Backfill)
+    r = seeded.post("/api/properties", json={"name": "Scheune (Test)", "art": "Scheune"})
+    assert r.status_code == 201, r.text
+    sid = r.json()["id"]
+    assert r.json()["level_count"] == 0
+    r = seeded.put(f"/api/properties/{sid}", json={"art": "Werkstatt"})
+    assert r.json()["art"] == "Werkstatt"
+
+
+def test_property_merge_moves_levels(seeded):
+    props = seeded.get("/api/properties").json()
+    default_id = [pr for pr in props if pr["name"] == "Mein Haus"][0]["id"]
+    src = seeded.post("/api/properties", json={"name": "Garage (Merge-Test)", "art": "Garage"}).json()
+    lv = seeded.post("/api/levels", json={"name": "Garagen-Etage (Merge-Test)",
+                                          "property_id": src["id"], "plan_mode": "drawing"}).json()
+    r = seeded.post("/api/properties/merge", json={"target_id": default_id, "source_id": src["id"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["levels_moved"] == 1
+    assert seeded.get(f"/api/properties/{src['id']}").status_code == 404
+    lv2 = seeded.get(f"/api/levels/{lv['id']}").json()
+    assert lv2["property_id"] == default_id
+    # Gleiches Gebäude ist kein gültiges Merge-Ziel
+    bad = seeded.post("/api/properties/merge", json={"target_id": default_id, "source_id": default_id})
+    assert bad.status_code == 400
+
+
+def test_demo_has_drawing_openings_board_and_runs(seeded):
+    levels = seeded.get("/api/levels").json()
+    eg = None
+    for cand in [l for l in levels if l["name"] == "Erdgeschoss"]:
+        rs = seeded.get("/api/rooms", params={"level_id": cand["id"]}).json()
+        if {r["name"] for r in rs} == {"Wohnen", "Küche", "Flur"}:
+            eg, rooms = cand, rs
+            break
+    assert eg is not None, "Demo-Erdgeschoss mit Wohnen/Küche/Flur nicht gefunden"
+    assert eg["plan_mode"] == "drawing" and eg["property_id"] is not None
+    assert all(r["rect_json"] for r in rooms)
+    draw = json.loads(eg["drawing_json"] or "{}")
+    assert len(draw.get("openings", [])) >= 5
+    boards = seeded.get("/api/boards").json()
+    assert any(b["x_m"] == 9.6 and b["y_m"] == 5.4 for b in boards)
+    runs = seeded.get("/api/runs", params={"level_id": eg["id"]}).json()
+    assert len(runs) >= 3 and all((r["length_m"] or 0) > 0 for r in runs)
+
+
+def test_export_includes_properties(seeded):
+    d = seeded.get("/api/export/hausbauplan.json").json()
+    assert len(d["properties"]) >= 1
+    assert any(lv.get("property_id") for lv in d["levels"])

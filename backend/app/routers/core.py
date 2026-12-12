@@ -36,6 +36,59 @@ def meta():
     return {"categories": CATEGORIES, "types": flat_types(), "run_categories": RUN_CATEGORIES}
 
 
+# ---------------------------------------------------------------- Gebäude (Häuser/Gebäude)
+@router.get("/api/properties")
+def list_properties():
+    return [_prop_out(r) for r in crud_list("properties")]
+
+
+def _prop_out(row: dict) -> dict:
+    n = query_one("SELECT COUNT(*) FROM levels WHERE property_id=?", (row["id"],))[0]
+    return {**row, "level_count": int(n)}
+
+
+@router.post("/api/properties", status_code=201)
+def create_property(body: dict = Body(...)):
+    return _prop_out(crud_create("properties", body))
+
+
+@router.get("/api/properties/{rid}")
+def get_property(rid: int):
+    return _prop_out(crud_get("properties", rid))
+
+
+@router.put("/api/properties/{rid}")
+def update_property(rid: int, body: dict = Body(...)):
+    return _prop_out(crud_update("properties", rid, body))
+
+
+@router.post("/api/properties/merge")
+def merge_properties(body: dict = Body(...)):
+    """Gebäude zu einem zusammenführen: alle Etagen von source → target,
+    danach wird das (leere) Quell-Gebäude gelöscht (Daten bleiben erhalten)."""
+    target_id = body.get("target_id")
+    source_id = body.get("source_id")
+    if target_id in (None, "") or source_id in (None, ""):
+        raise HTTPException(400, "target_id und source_id sind Pflicht.")
+    target_id, source_id = int(target_id), int(source_id)
+    if target_id == source_id:
+        raise HTTPException(400, "Ziel und Quelle müssen verschieden sein.")
+    crud_get("properties", target_id)
+    crud_get("properties", source_id)
+    cur = execute("UPDATE levels SET property_id=?, updated_at=datetime('now') WHERE property_id=?",
+                  (target_id, source_id))
+    moved = cur.rowcount
+    execute("DELETE FROM properties WHERE id=?", (source_id,))
+    return {"ok": True, "target_id": target_id, "source_id": source_id, "levels_moved": moved}
+
+
+@router.delete("/api/properties/{rid}")
+def delete_property(rid: int):
+    # Etagen bleiben erhalten (property_id → NULL per FK); sie erscheinen
+    # dann nur noch in der Ansicht „Alle Gebäude".
+    return crud_delete("properties", rid)
+
+
 # ---------------------------------------------------------------- Etagen
 @router.get("/api/levels")
 def list_levels():

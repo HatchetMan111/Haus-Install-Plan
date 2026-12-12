@@ -11,19 +11,38 @@ const TABS = [
 
 export default function App() {
   const [tab, setTab] = useState('start')
-  const [data, setData] = useState({ levels: [], rooms: [], boards: [], circuits: [], points: [], runs: [], meta: null, stats: null, settings: {} })
+  const [data, setData] = useState({ properties: [], levels: [], rooms: [], boards: [], circuits: [], points: [], runs: [], meta: null, stats: null, settings: {} })
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [editingPoint, setEditingPoint] = useState(null) // Punkt-Objekt oder {neu:true, preset}
   const [pointFilter, setPointFilter] = useState({})
+  const [buildingSel, setBuildingSel] = useState(() => localStorage.getItem('hausbauplan_gebaeude') || 'all')
+  const chooseBuilding = (v) => { setBuildingSel(v); localStorage.setItem('hausbauplan_gebaeude', v) }
+
+  // Alle Tabs sehen nur das gewählte Gebäude – "Alle" zeigt alles zusammen.
+  const view = useMemo(() => {
+    if (buildingSel === 'all' || !data.properties?.length) return data
+    const levelIds = new Set(data.levels.filter((l) => String(l.property_id ?? '') === String(buildingSel)).map((l) => l.id))
+    const levels = data.levels.filter((l) => levelIds.has(l.id))
+    const rooms = data.rooms.filter((r) => levelIds.has(r.level_id))
+    const roomIds = new Set(rooms.map((r) => r.id))
+    const boards = data.boards.filter((b) => levelIds.has(b.level_id) || roomIds.has(b.room_id))
+    const boardIds = new Set(boards.map((b) => b.id))
+    return {
+      ...data, levels, rooms, boards,
+      circuits: data.circuits.filter((c) => boardIds.has(c.board_id)),
+      points: data.points.filter((x) => levelIds.has(x.level_id) || roomIds.has(x.room_id)),
+      runs: data.runs.filter((r) => levelIds.has(r.level_id)),
+    }
+  }, [data, buildingSel])
 
   const reload = useCallback(async () => {
     try {
-      const [levels, rooms, boards, circuits, points, runs, meta, stats, settings] = await Promise.all([
-        api.get('/api/levels'), api.get('/api/rooms'), api.get('/api/boards'), api.get('/api/circuits'),
+      const [properties, levels, rooms, boards, circuits, points, runs, meta, stats, settings] = await Promise.all([
+        api.get('/api/properties'), api.get('/api/levels'), api.get('/api/rooms'), api.get('/api/boards'), api.get('/api/circuits'),
         api.get('/api/points'), api.get('/api/runs'), api.get('/api/meta'), api.get('/api/stats'), api.get('/api/settings'),
       ])
-      setData({ levels, rooms, boards, circuits, points, runs, meta, stats, settings })
+      setData({ properties, levels, rooms, boards, circuits, points, runs, meta, stats, settings })
       setErr('')
     } catch (e) { setErr(e.message) }
   }, [])
@@ -42,6 +61,14 @@ export default function App() {
       <header className="app">
         <h1>🏠 HausBauPlan</h1>
         <div className="sub">{data.settings?.hausname || 'Mein Haus'} · Strom, Wasser &amp; Heizung – für die Familie festgehalten · bleibt privat auf eurem Server</div>
+        <div className="row" style={{ marginBottom: 8 }}>
+          <span className="muted">🏘️ Gebäude:</span>
+          <select value={buildingSel} onChange={(e) => chooseBuilding(e.target.value)} style={{ width: 'auto', minWidth: 190 }} aria-label="Gebäude wählen">
+            <option value="all">Alle Gebäude (gesamt)</option>
+            {(data.properties || []).map((pr) => <option key={pr.id} value={pr.id}>{pr.name} ({pr.art || 'Gebäude'})</option>)}
+          </select>
+          <button className="btn small" onClick={() => setTab('daten')}>+ Gebäude anlegen / zusammenführen</button>
+        </div>
         <nav className="tabs">
           {TABS.map(([k, label]) => (
             <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
@@ -51,14 +78,14 @@ export default function App() {
       <main>
         {msg && <div className="msg ok">{msg}</div>}
         {err && <div className="msg err">{err}</div>}
-        {tab === 'start' && <StartTab data={data} reload={reload} flash={flash} jumpPoints={jumpPoints} setTab={setTab} />}
-        {tab === 'plan' && <PlanView {...data} reload={reload} openPoint={openPoint} einfach={data.settings?.ui_einfach === '1'} />}
-        {tab === 'verteiler' && <BoardsTab data={data} reload={reload} flash={flash} openPoint={openPoint} />}
-        {tab === 'punkte' && <PointsTab data={data} filter={pointFilter} setFilter={setPointFilter} openPoint={openPoint} flash={flash} />}
-        {tab === 'raeume' && <RoomsTab data={data} reload={reload} flash={flash} />}
-        {tab === 'rundgang' && <WalkTab data={data} openPoint={openPoint} />}
-        {tab === 'familie' && <FamilyBookTab data={data} />}
-        {tab === 'notfall' && <EmergencyTab data={data} openPoint={openPoint} setTab={setTab} />}
+        {tab === 'start' && <StartTab data={view} globalEmpty={data.levels.length === 0} reload={reload} flash={flash} jumpPoints={jumpPoints} setTab={setTab} />}
+        {tab === 'plan' && <PlanView {...view} buildingId={buildingSel === 'all' ? null : Number(buildingSel)} reload={reload} openPoint={openPoint} einfach={data.settings?.ui_einfach === '1'} />}
+        {tab === 'verteiler' && <BoardsTab data={view} reload={reload} flash={flash} openPoint={openPoint} />}
+        {tab === 'punkte' && <PointsTab data={view} filter={pointFilter} setFilter={setPointFilter} openPoint={openPoint} flash={flash} />}
+        {tab === 'raeume' && <RoomsTab data={view} reload={reload} flash={flash} />}
+        {tab === 'rundgang' && <WalkTab data={view} openPoint={openPoint} />}
+        {tab === 'familie' && <FamilyBookTab data={view} />}
+        {tab === 'notfall' && <EmergencyTab data={view} openPoint={openPoint} setTab={setTab} />}
         {tab === 'daten' && <DataTab data={data} reload={reload} flash={flash} setTab={setTab} />}
       </main>
 
@@ -91,13 +118,30 @@ export default function App() {
 }
 
 // ------------------------------------------------------------------ Übersicht
-function StartTab({ data, reload, flash, jumpPoints, setTab }) {
+function StartTab({ data, reload, flash, jumpPoints, setTab, globalEmpty = false }) {
   const s = data.stats
   if (!s) return <p className="muted">Lade …</p>
-  const empty = s.levels === 0
+  // Zähler aus der aktuellen Gebäude-Ansicht (data ist ggf. gefiltert)
+  const empty = data.levels.length === 0
+  const offen = {
+    ohne_stromkreis: data.points.filter((x) => x.category === 'elektro' && !x.circuit_id && x.type !== 'board').length,
+    ohne_foto: data.points.filter((x) => !x.has_photo).length,
+    unverifiziert: data.points.filter((x) => !x.verified_at).length,
+  }
+  const zuletzt = [...data.points].sort((a, b2) => String(b2.updated_at || '').localeCompare(String(a.updated_at || ''))).slice(0, 8)
   return (
     <div>
-      {empty && (
+      {empty && !globalEmpty && (
+        <div className="card empty">
+          <div className="big">🏘️</div>
+          <p><strong>Dieses Gebäude ist noch leer.</strong><br />Lege hier eine Etage an (Zeichnung oder Grundriss-Bild) – dann geht es wie im Haupthaus weiter.</p>
+          <div className="row" style={{ justifyContent: 'center' }}>
+            <button className="btn primary" onClick={() => setTab('plan')}>Etage anlegen</button>
+            <button className="btn" onClick={() => setTab('daten')}>Gebäude verwalten</button>
+          </div>
+        </div>
+      )}
+      {empty && globalEmpty && (
         <div className="card empty">
           <div className="big">🏠</div>
           <p><strong>Willkommen in deinem Haus-Buch!</strong><br />
@@ -111,7 +155,7 @@ function StartTab({ data, reload, flash, jumpPoints, setTab }) {
         </div>
       )}
       <div className="grid">
-        {[['Etagen', s.levels], ['Räume', s.rooms], ['Verteiler', s.boards], ['Stromkreise', s.circuits], ['Installationen', s.points], ['Leitungen', s.runs], ['Fotos', s.photos]]
+        {[['Etagen', data.levels.length], ['Zimmer', data.rooms.length], ['Sicherungskästen', data.boards.length], ['Stromkreise', data.circuits.length], ['Installationen', data.points.length], ['Leitungen', data.runs.length], ['Fotos', data.points.filter((x) => x.has_photo).length]]
           .map(([lbl, n]) => <div className="tile" key={lbl}><div className="num">{n}</div><div className="lbl">{lbl}</div></div>)}
       </div>
 
@@ -128,14 +172,14 @@ function StartTab({ data, reload, flash, jumpPoints, setTab }) {
       <h2>⚠ Noch offen</h2>
       <div className="grid">
         <button className="tile warn_tile" onClick={() => jumpPoints({ ohneKreis: true })}>
-          <div className="num" style={{ color: '#fbbf24' }}>{s.offen.ohne_stromkreis}</div>
+          <div className="num" style={{ color: '#fbbf24' }}>{offen.ohne_stromkreis}</div>
           <div className="lbl">Elektro-Punkte ohne Stromkreis</div>
         </button>
         <button className="tile" onClick={() => jumpPoints({ ohneFoto: true })}>
-          <div className="num">{s.offen.ohne_foto}</div><div className="lbl">Punkte ohne Foto</div>
+          <div className="num">{offen.ohne_foto}</div><div className="lbl">Punkte ohne Foto</div>
         </button>
         <button className="tile" onClick={() => jumpPoints({ unverifiziert: true })}>
-          <div className="num">{s.offen.unverifiziert}</div><div className="lbl">Punkte nie „gesehen“ markiert</div>
+          <div className="num">{offen.unverifiziert}</div><div className="lbl">Punkte nie „gesehen“ markiert</div>
         </button>
       </div>
 
@@ -143,8 +187,8 @@ function StartTab({ data, reload, flash, jumpPoints, setTab }) {
 
       <h2>Zuletzt erfasst</h2>
       <div className="card">
-        {s.zuletzt.length === 0 ? <p className="muted">Noch nichts erfasst.</p> : (
-          <table><tbody>{s.zuletzt.map((p) => (
+        {zuletzt.length === 0 ? <p className="muted">Noch nichts erfasst.</p> : (
+          <table><tbody>{zuletzt.map((p) => (
             <tr key={p.id}><td>{data.meta?.types?.[p.type]?.symbol} {p.label || data.meta?.types?.[p.type]?.label}</td>
               <td className="muted">{p.room_name || ''}</td><td className="muted">{(p.updated_at || '').slice(0, 16)}</td></tr>
           ))}</tbody></table>)}
@@ -607,22 +651,39 @@ function FamilyBookTab({ data }) {
         </div>
       ))}
 
-      {data.levels.map((lv) => (
-        <div key={lv.id}>
-          <h3>{lv.name}</h3>
-          {data.rooms.filter((r) => r.level_id === lv.id).map((r) => {
-            const pts = data.points.filter((x) => x.room_id === r.id)
-            return (
-              <div className="card" key={r.id}>
-                <h4 style={{ marginTop: 0 }}>🚪 {r.name}{r.area_m2 ? <span className="muted"> ({num(r.area_m2)} m²)</span> : ''}</h4>
-                {pts.length ? <ul style={{ lineHeight: 1.6, paddingLeft: 18 }}>{pts.map(pointLine)}</ul>
-                  : <p className="muted">Hier ist noch nichts erfasst.</p>}
-                {r.notizen && <p className="muted">{r.notizen}</p>}
-              </div>
-            )
-          })}
-        </div>
-      ))}
+      {(() => {
+        const renderLevel = (lv) => (
+          <div key={lv.id}>
+            <h3>{lv.name}</h3>
+            {data.rooms.filter((r) => r.level_id === lv.id).map((r) => {
+              const pts = data.points.filter((x) => x.room_id === r.id)
+              return (
+                <div className="card" key={r.id}>
+                  <h4 style={{ marginTop: 0 }}>🚪 {r.name}{r.area_m2 ? <span className="muted"> ({num(r.area_m2)} m²)</span> : ''}</h4>
+                  {pts.length ? <ul style={{ lineHeight: 1.6, paddingLeft: 18 }}>{pts.map(pointLine)}</ul>
+                    : <p className="muted">Hier ist noch nichts erfasst.</p>}
+                  {r.notizen && <p className="muted">{r.notizen}</p>}
+                </div>
+              )
+            })}
+          </div>
+        )
+        const mitGebaeude = new Set()
+        const blocks = (data.properties || []).map((pr) => {
+          const lvs = data.levels.filter((l) => l.property_id === pr.id)
+          lvs.forEach((l) => mitGebaeude.add(l.id))
+          if (!lvs.length) return null
+          return (
+            <div key={pr.id}>
+              <h2>🏘️ {pr.name} <span className="muted">({pr.art || 'Gebäude'})</span></h2>
+              {lvs.map(renderLevel)}
+            </div>
+          )
+        })
+        const ohne = data.levels.filter((l) => !mitGebaeude.has(l.id))
+        if (ohne.length) blocks.push(<div key="ohne"><h2>🏘️ Ohne Gebäude-Zuordnung</h2>{ohne.map(renderLevel)}</div>)
+        return blocks
+      })()}
 
       {noRoom.length > 0 && (
         <div className="card">
@@ -638,6 +699,9 @@ function FamilyBookTab({ data }) {
 
 // ------------------------------------------------------------------ Daten
 function DataTab({ data, reload, flash, setTab }) {
+  const [gebName, setGebName] = useState('')
+  const [gebArt, setGebArt] = useState('Scheune')
+  const [mergeTarget, setMergeTarget] = useState({})
   const [hausname, setHausname] = useState(data.settings?.hausname || '')
   const [importResult, setImportResult] = useState('')
   useEffect(() => { setHausname(data.settings?.hausname || '') }, [data.settings?.hausname])
@@ -647,7 +711,7 @@ function DataTab({ data, reload, flash, setTab }) {
     const fd = new FormData(); fd.append('file', file)
     try {
       const r = await api.upload('/api/import', fd)
-      setImportResult(`Importiert (${r.format}): ${r.levels} Etagen, ${r.rooms} Räume, ${r.points} Punkte${r.circuits != null ? `, ${r.circuits} Stromkreise` : ''}.`)
+      setImportResult(`Importiert (${r.format}): ${r.properties ? `${r.properties} Gebäude, ` : ''}${r.levels} Etagen, ${r.rooms} Räume, ${r.points} Punkte${r.circuits != null ? `, ${r.circuits} Stromkreise` : ''}.`)
       reload()
     } catch (e) { setImportResult('⚠ ' + e.message) }
   }
@@ -677,6 +741,53 @@ function DataTab({ data, reload, flash, setTab }) {
         <p className="muted" style={{ marginTop: 0 }}>Erkannte Formate: <strong>hausbauplan.json</strong> (eigener Export) und <strong>ha-house3d-Pläne</strong> (levels/rooms/lights, z. B. aus Sweet Home 3D konvertiert). Import legt neue Datensätze an, nichts wird überschrieben.</p>
         <input type="file" accept=".json,application/json" onChange={(e) => doImport(e.target.files?.[0])} />
         {importResult && <div className="msg info" style={{ marginTop: 10 }}>{importResult}</div>}
+      </div>
+
+      <h2>🏘️ Häuser &amp; Gebäude</h2>
+      <div className="card">
+        <p className="muted" style={{ marginTop: 0 }}>Mehrere Gebäude dokumentieren (Haupthaus, Scheune, Garage …) und am Ende zu einem Anwesen <strong>zusammenführen</strong>:
+        Die Etagen des Quell-Gebäudes wechseln in das Ziel-Gebäude – alle Zimmer, Punkte und Fotos bleiben erhalten, nur das leere Quell-Gebäude wird gelöscht.</p>
+        {(data.properties || []).map((pr) => (
+          <div className="row spread" key={pr.id} style={{ borderTop: '1px solid var(--line)', padding: '8px 0' }}>
+            <div>
+              <strong>🏠 {pr.name}</strong> <span className="muted">({pr.art || 'Gebäude'}) · {pr.level_count ?? data.levels.filter((l) => l.property_id === pr.id).length} Etage(n)</span>
+              {pr.notizen && <div className="muted">{pr.notizen}</div>}
+            </div>
+            <span className="row">
+              <select value={mergeTarget[pr.id] || ''} onChange={(e) => setMergeTarget({ ...mergeTarget, [pr.id]: e.target.value })} style={{ width: 190 }} aria-label="Ziel-Gebäude">
+                <option value="">→ zusammenführen mit …</option>
+                {(data.properties || []).filter((x) => x.id !== pr.id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+              <button className="btn small primary" disabled={!mergeTarget[pr.id]}
+                onClick={async () => {
+                  const target = (data.properties || []).find((x) => String(x.id) === String(mergeTarget[pr.id]))
+                  if (!target) return
+                  if (!confirm(`„${pr.name}" mit „${target.name}" zusammenführen?\nAlle Etagen von „${pr.name}" wechseln zu „${target.name}".`)) return
+                  try {
+                    const r = await api.post('/api/properties/merge', { target_id: Number(mergeTarget[pr.id]), source_id: pr.id })
+                    flash(`Zusammengeführt: ${r.levels_moved} Etage(n) nach „${target.name}" übernommen.`)
+                    reload()
+                  } catch (e) { flash('⚠ ' + e.message) }
+                }}>Zusammenführen</button>
+              <button className="btn small danger"
+                onClick={async () => {
+                  if (!confirm(`Gebäude „${pr.name}" löschen?\nSeine Etagen bleiben erhalten (ohne Gebäude-Zuordnung) und erscheinen unter „Alle Gebäude".`)) return
+                  await api.del(`/api/properties/${pr.id}`); reload(); flash('Gebäude gelöscht.')
+                }}>Löschen</button>
+            </span>
+          </div>
+        ))}
+        <div className="row" style={{ marginTop: 12 }}>
+          <input value={gebName} onChange={(e) => setGebName(e.target.value)} placeholder="Name, z. B. Scheune" style={{ maxWidth: 220 }} />
+          <select value={gebArt} onChange={(e) => setGebArt(e.target.value)} style={{ width: 180 }}>
+            {['Wohnhaus', 'Scheune', 'Garage', 'Büro', 'Werkstatt', 'Sonstiges'].map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+          <button className="btn small primary" disabled={!gebName.trim()}
+            onClick={async () => {
+              const created = await api.post('/api/properties', { name: gebName.trim(), art: gebArt })
+              setGebName(''); reload(); flash(`Gebäude „${created.name}" angelegt – oben im Kopfbereich auswählen.`)
+            }}>+ Gebäude anlegen</button>
+        </div>
       </div>
 
       <h2>📖 Für die Familie</h2>

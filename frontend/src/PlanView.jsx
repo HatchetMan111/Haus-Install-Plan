@@ -8,7 +8,7 @@ const RUN_LAYER = { electric: 'elektro', water: 'wasser', heating: 'heizung', ne
  * Planansicht je Etage: Bildmodus (mit Kalibrierung) ODER Zeichenmodus (Rechteck-Räume).
  * Positionen immer in Metern. Layer: Elektro/Wasser/Heizung/Netzwerk/SmartHome + Leitungen.
  */
-export default function PlanView({ levels, rooms, points, runs, boards, circuits, meta, reload, openPoint, einfach = false }) {
+export default function PlanView({ levels, rooms, points, runs, boards, circuits, meta, reload, openPoint, einfach = false, buildingId = null }) {
   const [levelId, setLevelId] = useState(levels[0]?.id || '')
   const [layers, setLayers] = useState({ elektro: true, wasser: true, heizung: true, netzwerk: true, smarthome: true, runs: true })
   const [tool, setTool] = useState('select') // select|point|run|room|polygon|calibrate
@@ -199,7 +199,7 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
 
   if (!level) {
     return <div className="card empty"><div className="big">🗺️</div><p>Noch keine Etage angelegt.<br />Lege im Tab „Räume“ oder hier unten eine Etage an.</p>
-      <NewLevelForm onDone={reload} /></div>
+      <NewLevelForm onDone={reload} buildingId={buildingId} /></div>
   }
 
   return (
@@ -404,7 +404,7 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
         </div>
       )}
 
-      <NewLevelForm onDone={reload} />
+      <NewLevelForm onDone={reload} buildingId={buildingId} />
 
       {pending && (
         <div className="scrim" onClick={() => setPending(null)}>
@@ -439,13 +439,13 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
   )
 }
 
-function NewLevelForm({ onDone }) {
+function NewLevelForm({ onDone, buildingId = null }) {
   const [name, setName] = useState('')
   const [mode, setMode] = useState('drawing')
   const [err, setErr] = useState('')
   const create = async () => {
     if (!name.trim()) return
-    try { await api.post('/api/levels', { name: name.trim(), plan_mode: mode, sort_order: 10 }); setName(''); onDone() }
+    try { await api.post('/api/levels', { name: name.trim(), plan_mode: mode, sort_order: 10, property_id: buildingId }); setName(''); onDone() }
     catch (e) { setErr(e.message) }
   }
   return (

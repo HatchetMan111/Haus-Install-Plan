@@ -26,6 +26,7 @@ def fetch_all() -> dict:
         "format": "hausbauplan",
         "version": 1,
         "exportiert_am": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "properties": _rows("SELECT * FROM properties ORDER BY sort_order, id"),
         "levels": _rows("SELECT * FROM levels ORDER BY sort_order, id"),
         "rooms": _rows("SELECT * FROM rooms ORDER BY name"),
         "boards": _rows("SELECT * FROM boards ORDER BY name"),
@@ -132,7 +133,13 @@ def obsidian_zip() -> bytes:
               f"- Etagen: {len(data['levels'])} · Räume: {len(data['rooms'])} · "
               f"Verteiler: {len(data['boards'])} · Stromkreise: {len(data['circuits'])} · "
               f"Installationen: {len(data['points'])} · Leitungen: {len(data['runs'])}", "",
-              "## Verteiler", ""]
+              ]
+        props = {pr["id"]: pr for pr in data.get("properties", [])}
+        ov += ["", "## Gebäude", ""]
+        for pr in data.get("properties", []):
+            nl = sum(1 for lv in data["levels"] if lv.get("property_id") == pr["id"])
+            ov.append(f"- {pr['name']} ({pr.get('art') or 'Gebäude'}) – {nl} Etage(n)")
+        ov += ["", "## Verteiler", ""]
         for b in data["boards"]:
             ov.append(f"- [[Verteiler/{_board_file(b)}|{b['name']}]]")
         ov += ["", "## Etagen", ""]
@@ -193,7 +200,8 @@ def obsidian_zip() -> bytes:
 
         # -- Etagen ----------------------------------------------------------
         for lv in data["levels"]:
-            lines = [_fm(type="etage", name=lv["name"], plan_mode=lv.get("plan_mode", "")), "",
+            pr_name = props.get(lv.get("property_id") or 0, {}).get("name", "")
+            lines = [_fm(type="etage", name=lv["name"], gebaeude=pr_name, plan_mode=lv.get("plan_mode", "")), "",
                      f"# {lv['name']}", ""]
             if lv.get("image_path") and (UPLOAD_DIR / lv["image_path"]).is_file():
                 lines.append(f"![[assets/grundrisse/{Path(lv['image_path']).name}]]")
