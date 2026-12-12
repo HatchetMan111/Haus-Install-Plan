@@ -9,7 +9,7 @@ Export als Obsidian-Markdown-Paket (1 Datei je Objekt, mit `[[Links]]`).
 Frontend: **React + Vite** · Backend: **Python/FastAPI + SQLite**
 · Web-UI: **http://<LXC-IP>:8145** · Basis: Debian 13 LXC (unprivilegiert, 2 vCPU / 2 GB / 8 GB)
 
-> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.0.3** · Lizenz MIT (siehe §6)
+> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.0.4** · Lizenz MIT (siehe §6)
 
 > Hintergrund: Kein vorhandenes Tool dokumentiert Verdrahtung, Sicherungskasten oder
 > Schalter-Positionen. HausBauPlan schließt genau diese Lücke und ist bewusst als
@@ -114,7 +114,10 @@ Logs:   /var/log/hausbauplan.log + journalctl -u hausbauplan
 - `curl -L http://127.0.0.1:8145/` → **HTTP 200**
 - `curl -L http://127.0.0.1:8145/api/health` → **HTTP 200** (JSON)
 
-Ausgabe am Ende enthält IP, URL, Update-/Deinstall-Befehl.
+Ausgabe am Ende zeigt eine grafische Abschluss-Box mit den ersten Schritten
+(Zimmer-Rundgang, Sicherungskasten, Familien-Buch drucken), DHCP-Tipp und –
+falls `qrencode` auf dem Host installiert ist – einem QR-Code zum Scannen
+(Handy draufhalten statt URL abtippen; optional: `apt install qrencode`).
 
 ### Datenmodell (Kurzform)
 

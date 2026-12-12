@@ -242,6 +242,19 @@ ct_ip() {
   echo "$ip"
 }
 
+# Große, sofort sichtbare Zugriffs-Info: fette URL + QR-Code zum Scannen
+# (Handy draufhalten statt URL abtippen). qrencode ist optional – fehlt es,
+# wird die Box einfach ohne QR gedruckt.
+print_access_hint() {
+  local ip="$1" url="http://${1}:${WEB_PORT}"
+  printf '\n  %sDirekt loslegen:%s  %s%s%s\n' "$C_BOLD" "$C_RESET" "$C_GREEN" "$url" "$C_RESET"
+  if command -v qrencode >/dev/null 2>&1; then
+    printf '  %sHandy draufhalten – QR-Code scannen öffnet HausBauPlan direkt:%s\n\n' "$C_DIM" "$C_RESET"
+    qrencode -t UTF8 -m 1 "$url" 2>/dev/null | sed 's/^/  /' || true
+  fi
+  return 0
+}
+
 if [ "$MODE" = "status" ]; then
   header "HausBauPlan – Status"
   FOUND=""
@@ -318,6 +331,7 @@ if [ "$MODE" = "update" ]; then
   IP="$(ct_ip "$FOUND")"
   header "Update abgeschlossen"
   ok "Web-UI: http://${IP:-<IP>}:$WEB_PORT"
+  if [ -n "${IP:-}" ]; then print_access_hint "$IP"; fi
   exit 0
 fi
 
@@ -584,32 +598,50 @@ else
 fi
 
 # ----------------------------------------------------------------- Zusammenfassung
+# Grafische Abschluss-Box: Rahmen-Breite richtet sich nach der längsten Zeile.
+# Wichtig: KEINE Emojis/Farb-Codes innerhalb der Box-Zeilen – sonst stimmt
+# die Ausrichtung (%-*s zählt Zeichen, keine Anzeige-Breite). Die URL steht
+# zusätzlich fett UNTER der Box (grep-/copy-freundlich, bleibt im Log lesbar).
 header "Installation abgeschlossen"
-cat <<EOF
-  ${C_BOLD}HausBauPlan${C_RESET} läuft jetzt lokal auf deinem Proxmox-Host.
+BOX_LINES=(
+  "HausBauPlan ist bereit – dein Haus-Buch läuft!"
+  ""
+  "Container $CTID ($CT_HOSTNAME) · IP-Adresse $IP"
+  "Web-UI:  http://$IP:$WEB_PORT"
+  ""
+  "Erste Schritte (ca. 5 Minuten):"
+  "  1. Seite öffnen und \"Beispiel-Haus laden\" zum Ausprobieren klicken"
+  "     – oder eigenen Grundriss zeichnen / als Bild importieren"
+  "  2. Zimmer anlegen und im Zimmer-Rundgang abhaken (Foto direkt dazu!)"
+  "  3. Sicherungskasten und Stromkreise eintragen"
+  "  4. Familien-Buch drucken und an die nächste Generation"
+  "     weitergeben – Notfall-Seite mit Wasserhahn & Sicherungen zuerst"
+  ""
+  "Tipp: Im Router eine feste IP (DHCP-Reservierung) für diesen Container"
+  "vergeben, damit die Adresse stabil bleibt."
+  ""
+  "Deine Daten: /opt/hausbauplan/data (SQLite + Fotos)"
+  "Sie bleiben bei Updates erhalten – nur der Code wird getauscht."
+)
+BOX_W=0
+for _line in "${BOX_LINES[@]}"; do
+  if [ "${#_line}" -gt "$BOX_W" ]; then BOX_W="${#_line}"; fi
+done
+BOX_BORDER="$(printf '─%.0s' $(seq 1 $((BOX_W + 2))))"
+printf '\n%s┌%s┐%s\n' "$C_GREEN" "$BOX_BORDER" "$C_RESET"
+for _line in "${BOX_LINES[@]}"; do
+  printf '%s│%s %-*s %s│%s\n' "$C_GREEN" "$C_RESET" "$BOX_W" "$_line" "$C_GREEN" "$C_RESET"
+done
+printf '%s└%s┘%s\n' "$C_GREEN" "$BOX_BORDER" "$C_RESET"
 
-  ${C_BOLD}Container${C_RESET}   $CTID ($CT_HOSTNAME)
-  ${C_BOLD}IP-Adresse${C_RESET}  $IP
-  ${C_BOLD}Web-UI${C_RESET}      http://$IP:$WEB_PORT
-  ${C_BOLD}API-Doku${C_RESET}    http://$IP:$WEB_PORT/docs
+print_access_hint "$IP"
 
-  ${C_BOLD}Services im Container${C_RESET}
-    systemctl status hausbauplan    # FastAPI-Backend (Port 8146, intern)
-    systemctl status nginx           # Web-UI + Reverse-Proxy (Port $WEB_PORT)
-    journalctl -u hausbauplan -f    # Logs live
-
-  ${C_BOLD}Daten${C_RESET}         /opt/hausbauplan/data/hausbauplan.db
-  ${C_BOLD}Frontend-Build${C_RESET} /opt/hausbauplan/static
-
-  ${C_BOLD}Update${C_RESET}
-    ${ONE_LINER} --update
-  ${C_BOLD}Deinstallieren${C_RESET}
-    ${ONE_LINER} --uninstall
-  ${C_BOLD}Status${C_RESET}
-    ${ONE_LINER} --status
-
-  ${C_DIM}nächster Schritt: im Browser http://$IP:$WEB_PORT öffnen${C_RESET}
-EOF
+printf '\n%sWartung – Befehle zum Kopieren:%s\n' "$C_BOLD" "$C_RESET"
+printf '  %sUpdate:%s         %s --update\n' "$C_BOLD" "$C_RESET" "$ONE_LINER"
+printf '  %sStatus:%s         %s --status\n' "$C_BOLD" "$C_RESET" "$ONE_LINER"
+printf '  %sDeinstallieren:%s  %s --uninstall\n' "$C_BOLD" "$C_RESET" "$ONE_LINER"
+printf '  %sLogs live:%s      pct exec %s -- journalctl -u hausbauplan -f\n' "$C_BOLD" "$C_RESET" "$CTID"
+printf '  %sAPI-Doku (Profis):%s http://%s:%s/docs\n' "$C_BOLD" "$C_RESET" "$IP" "$WEB_PORT"
 
 if [ "$VERIFY_OK" -eq 0 ]; then
   warn "Mindestens eine Verifikation ist fehlgeschlagen – Details oben."
