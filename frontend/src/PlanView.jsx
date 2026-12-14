@@ -8,6 +8,98 @@ const RUN_LAYER = { electric: 'elektro', water: 'wasser', heating: 'heizung', ne
  * Planansicht je Etage: Bildmodus (mit Kalibrierung) ODER Zeichenmodus (Rechteck-Räume).
  * Positionen immer in Metern. Layer: Elektro/Wasser/Heizung/Netzwerk/SmartHome + Leitungen.
  */
+
+/** Echtes Symbol statt Buchstabe: Heizkörper mit Lamellen, Licht mit Strahlen,
+ *  Schalter-Platte, Steckdose, Absperrventil (Schmetterling) usw. */
+function PointIcon({ type, symbol, x, y, r }) {
+  const c = '#0b1220'
+  const sw = Math.max(r * 0.16, 0.02)
+  const st = { stroke: c, strokeWidth: sw, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }
+  switch (type) {
+    case 'light':
+      return (
+        <g pointerEvents="none">
+          {Array.from({ length: 8 }, (_, i) => {
+            const a = (i * Math.PI) / 4
+            return <line key={i} x1={x + Math.cos(a) * r * 0.5} y1={y + Math.sin(a) * r * 0.5}
+              x2={x + Math.cos(a) * r * 0.84} y2={y + Math.sin(a) * r * 0.84} stroke={c} strokeWidth={sw} strokeLinecap="round" />
+          })}
+          <circle cx={x} cy={y} r={r * 0.3} fill={c} />
+        </g>
+      )
+    case 'radiator':
+      return (
+        <g pointerEvents="none">
+          <rect x={x - r * 0.8} y={y - r * 0.54} width={r * 1.6} height={r * 1.08} rx={r * 0.14} {...st} />
+          {[-0.4, 0, 0.4].map((o) => (
+            <line key={o} x1={x + o * r} y1={y - r * 0.54} x2={x + o * r} y2={y + r * 0.54} stroke={c} strokeWidth={sw} />
+          ))}
+          <line x1={x} y1={y + r * 0.54} x2={x} y2={y + r * 0.82} stroke={c} strokeWidth={sw} />
+        </g>
+      )
+    case 'switch':
+    case 'actuator_button':
+      return (
+        <g pointerEvents="none">
+          <rect x={x - r * 0.58} y={y - r * 0.58} width={r * 1.16} height={r * 1.16} rx={r * 0.16} {...st} />
+          <line x1={x - r * 0.3} y1={y + r * 0.3} x2={x + r * 0.3} y2={y - r * 0.3} {...st} />
+        </g>
+      )
+    case 'outlet':
+    case 'floor_outlet':
+      return (
+        <g pointerEvents="none">
+          <circle cx={x} cy={y} r={r * 0.64} {...st} />
+          <line x1={x - r * 0.22} y1={y - r * 0.34} x2={x - r * 0.22} y2={y - r * 0.02} {...st} />
+          <line x1={x + r * 0.22} y1={y - r * 0.34} x2={x + r * 0.22} y2={y - r * 0.02} {...st} />
+          <line x1={x - r * 0.3} y1={y + r * 0.3} x2={x + r * 0.3} y2={y + r * 0.3} {...st} />
+        </g>
+      )
+    case 'shutoff':
+      return (
+        <g pointerEvents="none">
+          <polygon points={`${x - r * 0.72},${y - r * 0.46} ${x},${y} ${x - r * 0.72},${y + r * 0.46}`} fill={c} />
+          <polygon points={`${x + r * 0.72},${y - r * 0.46} ${x},${y} ${x + r * 0.72},${y + r * 0.46}`} fill={c} />
+          <line x1={x} y1={y - r * 0.72} x2={x} y2={y} {...st} />
+          <line x1={x - r * 0.5} y1={y - r * 0.72} x2={x + r * 0.5} y2={y - r * 0.72} {...st} />
+        </g>
+      )
+    case 'thermostat':
+      return (
+        <g pointerEvents="none">
+          <circle cx={x} cy={y} r={r * 0.62} {...st} />
+          <line x1={x} y1={y} x2={x + r * 0.3} y2={y - r * 0.34} {...st} />
+          <circle cx={x} cy={y} r={r * 0.11} fill={c} />
+        </g>
+      )
+    case 'junction_box':
+      return (
+        <g pointerEvents="none">
+          <rect x={x - r * 0.6} y={y - r * 0.6} width={r * 1.2} height={r * 1.2} rx={r * 0.14} {...st} strokeDasharray={`${r * 0.28} ${r * 0.18}`} />
+          <circle cx={x} cy={y} r={r * 0.14} fill={c} />
+        </g>
+      )
+    case 'sensor':
+      return (
+        <g pointerEvents="none">
+          <circle cx={x} cy={y} r={r * 0.6} {...st} />
+          <circle cx={x} cy={y} r={r * 0.22} fill={c} />
+        </g>
+      )
+    case 'lan':
+      return (
+        <g pointerEvents="none">
+          <rect x={x - r * 0.68} y={y - r * 0.48} width={r * 1.36} height={r * 0.96} rx={r * 0.12} {...st} />
+          <line x1={x - r * 0.34} y1={y - r * 0.48} x2={x - r * 0.34} y2={y + r * 0.48} {...st} />
+          <line x1={x} y1={y - r * 0.48} x2={x} y2={y + r * 0.48} {...st} />
+          <line x1={x + r * 0.34} y1={y - r * 0.48} x2={x + r * 0.34} y2={y + r * 0.48} {...st} />
+        </g>
+      )
+    default:
+      return <text x={x} y={y + r * 0.38} textAnchor="middle" fontSize={r * 0.95} fontWeight="700" fill={c} pointerEvents="none">{symbol || '•'}</text>
+  }
+}
+
 export default function PlanView({ levels, rooms, points, runs, boards, circuits, meta, reload, openPoint, einfach = false, buildingId = null, selectedId = null }) {
   const [levelId, setLevelId] = useState(levels[0]?.id || '')
   const [layers, setLayers] = useState({ elektro: true, wasser: true, heizung: true, netzwerk: true, smarthome: true, runs: true })
@@ -24,6 +116,9 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
   const [msg, setMsg] = useState('')
   const [draftRect, setDraftRect] = useState(null)
   const [dragRoom, setDragRoom] = useState(null) // {id, dx, dy, rect}
+  const [dragItem, setDragItem] = useState(null) // Punkt/Verteiler ziehen: {kind,id,sx,sy,dx,dy,ox,oy}
+  const dragItemRef = useRef(null) // synchroner Zwilling – Events vor dem Re-Render sehen sonst noch null
+  const dragMovedRef = useRef(false)
   const [polyPts, setPolyPts] = useState([])
   const [openPts, setOpenPts] = useState([])
   const [openType, setOpenType] = useState('door')
@@ -102,6 +197,8 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
   }
 
   const onPointerDown = (evt) => {
+    // Capture: Zug endet auch dann sauber, wenn man außerhalb des Plans loslässt
+    try { svgRef.current?.setPointerCapture(evt.pointerId) } catch { /* kein Capture möglich */ }
     if (tool !== 'room') return
     const p = toSvg(evt)
     setDraftRect({ x0: p.x, y0: p.y, x1: p.x, y1: p.y })
@@ -110,11 +207,54 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
     const p = toSvg(evt)
     if (draftRect) setDraftRect((s) => ({ ...s, x1: p.x, y1: p.y }))
     if (dragRoom) setDragRoom((s) => ({ ...s, dx: p.x - s.sx, dy: p.y - s.sy }))
+    if (dragItemRef.current) {
+      const dx = p.x - dragItemRef.current.sx
+      const dy = p.y - dragItemRef.current.sy
+      if (Math.hypot(dx, dy) > 0.08) dragMovedRef.current = true
+      dragItemRef.current = { ...dragItemRef.current, dx, dy }
+      setDragItem(dragItemRef.current)
+    }
+  }
+  const effXY = (kind, id, ox, oy) => (dragItem && dragItem.kind === kind && dragItem.id === id
+    ? [ox + dragItem.dx, oy + dragItem.dy] : [ox, oy])
+  const startDragItem = (evt, kind, id, ox, oy) => {
+    if (tool !== 'select') return
+    evt.stopPropagation()
+    const pt = toSvg(evt)
+    dragMovedRef.current = false
+    const item = { kind, id, sx: pt.x, sy: pt.y, dx: 0, dy: 0, ox, oy }
+    dragItemRef.current = item
+    setDragItem(item)
   }
   const onPointerUp = () => {
+    if (dragItemRef.current) {
+      const d = dragItemRef.current
+      if (dragMovedRef.current) {
+        const nx = Math.round((d.ox + d.dx) * 100) / 100
+        const ny = Math.round((d.oy + d.dy) * 100) / 100
+        if (d.kind === 'point') {
+          const rm = levelRooms.find((rr) => {
+            const rc = j(rr.rect_json, null)
+            return rc && nx >= rc.x && nx <= rc.x + rc.w && ny >= rc.y && ny <= rc.y + rc.h
+          })
+          api.put(`/api/points/${d.id}`, { x_m: nx, y_m: ny, room_id: rm ? rm.id : null })
+            .then(() => reload()).catch((e) => setMsg('⚠ ' + e.message))
+        } else {
+          api.put(`/api/boards/${d.id}`, { x_m: nx, y_m: ny })
+            .then(() => reload()).catch((e) => setMsg('⚠ ' + e.message))
+        }
+      }
+      dragItemRef.current = null
+      setDragItem(null)
+    }
     if (draftRect) {
       const x = Math.min(draftRect.x0, draftRect.x1), y = Math.min(draftRect.y0, draftRect.y1)
-      setPendingRoom({ kind: 'rect', rect: { x, y, w: Math.abs(draftRect.x1 - draftRect.x0), h: Math.abs(draftRect.y1 - draftRect.y0) } })
+      const w = Math.abs(draftRect.x1 - draftRect.x0), h = Math.abs(draftRect.y1 - draftRect.y0)
+      if (w < 0.3 || h < 0.3) {
+        setMsg('⚠ Rechteck aufziehen: Maus gedrückt halten und ziehen (nicht nur klicken) – sonst wird der Raum zu klein.')
+      } else {
+        setPendingRoom({ kind: 'rect', rect: { x, y, w, h } })
+      }
       setDraftRect(null)
     }
     if (dragRoom) {
@@ -216,22 +356,23 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
     })
     const out = []
     const place = (p, text) => {
+      const [bx, by] = effXY('point', p.id, p.x_m, p.y_m)
       // Ehrliche Breiten-Schätzung: Systemschrift braucht ~0,72 em pro Zeichen –
       // mit 0,60 unterschätzt man die Renderbreite und die Labels überlappen wieder.
       const tw = text.length * labelFs * 0.72
       const th = labelFs * 1.45
       const gap = r * 1.1
       const centers = [
-        [p.x_m, p.y_m - gap - th / 2],
-        [p.x_m, p.y_m + gap + th / 2],
-        [p.x_m + gap + tw / 2, p.y_m],
-        [p.x_m - gap - tw / 2, p.y_m],
-        [p.x_m + tw / 4, p.y_m - gap - th / 2],
-        [p.x_m - tw / 4, p.y_m - gap - th / 2],
-        [p.x_m + tw / 4, p.y_m + gap + th / 2],
-        [p.x_m - tw / 4, p.y_m + gap + th / 2],
-        [p.x_m, p.y_m - gap * 2.4 - th / 2],
-        [p.x_m, p.y_m + gap * 2.6 + th / 2],
+        [bx, by - gap - th / 2],
+        [bx, by + gap + th / 2],
+        [bx + gap + tw / 2, by],
+        [bx - gap - tw / 2, by],
+        [bx + tw / 4, by - gap - th / 2],
+        [bx - tw / 4, by - gap - th / 2],
+        [bx + tw / 4, by + gap + th / 2],
+        [bx - tw / 4, by + gap + th / 2],
+        [bx, by - gap * 2.4 - th / 2],
+        [bx, by + gap * 2.6 + th / 2],
       ]
       for (const [cx, cy] of centers) {
         const box = { x1: cx - tw / 2, x2: cx + tw / 2, y1: cy - th / 2, y2: cy + th / 2 }
@@ -387,7 +528,7 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
               {openings.map((o, i) => o.from && o.to && (
                 <line key={i} x1={o.from[0]} y1={o.from[1]} x2={o.to[0]} y2={o.to[1]}
                   stroke={o.type === 'window' ? '#38bdf8' : '#e2e8f0'} strokeWidth={Math.max(viewBox.w, viewBox.h) * 0.008}
-                  strokeDasharray={o.type === 'window' ? undefined : '0'} />
+                  strokeDasharray={o.type === 'window' ? undefined : 'none'} />
               ))}
             </g>
           )}
@@ -412,21 +553,33 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
           {calibPts.map((p, i) => <circle key={i} cx={calibrated ? (p[0] / level.px_per_m + (level.img_x_m || 0)) : p[0]} cy={calibrated ? (p[1] / level.px_per_m + (level.img_y_m || 0)) : p[1]} r={r * 1.4} fill="#38bdf8" pointerEvents="none" />)}
           {draftRect && <rect x={Math.min(draftRect.x0, draftRect.x1)} y={Math.min(draftRect.y0, draftRect.y1)} width={Math.abs(draftRect.x1 - draftRect.x0)} height={Math.abs(draftRect.y1 - draftRect.y0)} fill="rgba(245,158,11,.2)" stroke="#f59e0b" pointerEvents="none" />}
 
-          {layers.elektro && boards.filter((b) => String(b.level_id) === String(level.id) && b.x_m != null).map((b) => (
-            <g key={'b' + b.id}>
-              <rect x={b.x_m - r} y={b.y_m - r} width={r * 2} height={r * 2} rx={r * 0.4} fill="#f59e0b" stroke="#fff" strokeWidth={r * 0.15} />
-              <text x={b.x_m} y={b.y_m + font * 0.35} textAnchor="middle" fontSize={font} fill="#1c1202" pointerEvents="none">⚡</text>
-            </g>
-          ))}
+          {layers.elektro && boards.filter((b) => String(b.level_id) === String(level.id) && b.x_m != null).map((b) => {
+            const [bx, by] = effXY('board', b.id, b.x_m, b.y_m)
+            return (
+              <g key={'b' + b.id} style={{ cursor: tool === 'select' ? 'grab' : 'default' }}
+                onPointerDown={(e) => startDragItem(e, 'board', b.id, b.x_m, b.y_m)}>
+                <rect x={bx - r} y={by - r} width={r * 2} height={r * 2} rx={r * 0.4} fill="#f59e0b" stroke="#fff" strokeWidth={r * 0.15} />
+                <text x={bx} y={by + font * 0.35} textAnchor="middle" fontSize={font} fill="#1c1202" pointerEvents="none">⚡</text>
+              </g>
+            )
+          })}
 
           {visiblePoints.map((p) => {
             const t = types[p.type] || {}
             const col = meta?.categories?.[p.category]?.farbe || '#fff'
             const noCircuit = p.category === 'elektro' && !p.circuit_id && p.type !== 'board'
+            const [px, py] = effXY('point', p.id, p.x_m, p.y_m)
             return (
-              <g key={p.id} onClick={(e) => { e.stopPropagation(); openPoint(p) }} style={{ cursor: 'pointer' }}>
-                <circle cx={p.x_m} cy={p.y_m} r={r * (noCircuit ? 1.35 : 1.1)} fill={col} stroke={noCircuit ? '#ef4444' : '#0b1220'} strokeWidth={r * 0.22} />
-                <text x={p.x_m} y={p.y_m + font * 0.38} textAnchor="middle" fontSize={font * 0.9} fontWeight="700" fill="#0b1220" pointerEvents="none">{t.symbol || '•'}</text>
+              <g key={p.id}
+                onPointerDown={(e) => startDragItem(e, 'point', p.id, p.x_m, p.y_m)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (dragMovedRef.current) { dragMovedRef.current = false; return }
+                  openPoint(p)
+                }}
+                style={{ cursor: tool === 'select' ? 'grab' : 'pointer' }}>
+                <circle cx={px} cy={py} r={r * (noCircuit ? 1.35 : 1.1)} fill={col} stroke={noCircuit ? '#ef4444' : '#0b1220'} strokeWidth={r * 0.22} />
+                <PointIcon type={p.type} symbol={t.symbol} x={px} y={py} r={r} />
               </g>
             )
           })}
@@ -437,7 +590,7 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
         </svg>
       </div>
       <p className="muted" style={{ marginTop: 8 }}>
-        {level.plan_mode === 'drawing' ? 'Tipp: Räume lassen sich im Modus „Auswahl“ ziehen. ' : ''}
+        {level.plan_mode === 'drawing' ? 'Tipp: Räume, Punkte und der ⚡-Verteiler lassen sich im Modus „👆 Auswahl“ mit der Maus/dem Finger ziehen. ' : ''}
         Rot umrandete Punkte ({levelPoints.filter((p) => p.category === 'elektro' && !p.circuit_id && p.type !== 'board').length}) sind Elektro-Punkte ohne Stromkreis.
         {calibrated ? ` Maßstab: 1 m = ${num(level.px_per_m, 0)} px.` : ''}
       </p>
@@ -483,8 +636,9 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
       )}
 
       {pendingRoom && (
-        <div className="card" style={{ marginTop: 12 }}>
+        <div className="card roomform-float">
           <h3 style={{ marginTop: 0 }}>{pendingRoom.kind === 'rect' ? 'Neuer Raum (Rechteck)' : 'Neuer Raum (Umriss)'}</h3>
+          <p className="muted" style={{ marginTop: 0 }}>Gezeichnet! Jetzt nur noch einen Namen eintragen:</p>
           <div className="row">
             <input value={roomName} onChange={(e) => setRoomName(e.target.value)} placeholder="Raumname, z. B. Wohnen" style={{ maxWidth: 260 }} autoFocus />
             <button className="btn small primary" onClick={savePendingRoom}>Speichern</button>

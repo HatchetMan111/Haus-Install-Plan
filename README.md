@@ -9,7 +9,7 @@ Export als Obsidian-Markdown-Paket (1 Datei je Objekt, mit `[[Links]]`).
 Frontend: **React + Vite** · Backend: **Python/FastAPI + SQLite**
 · Web-UI: **http://<LXC-IP>:8145** · Basis: Debian 13 LXC (unprivilegiert, 2 vCPU / 2 GB / 8 GB)
 
-> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.1.2** · Lizenz MIT (siehe §6)
+> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.2.0** · Lizenz MIT (siehe §6)
 
 > Hintergrund: Kein vorhandenes Tool dokumentiert Verdrahtung, Sicherungskasten oder
 > Schalter-Positionen. HausBauPlan schließt genau diese Lücke und ist bewusst als
@@ -74,7 +74,7 @@ bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --uninstall
 | Bereich | Was es tut |
 |---|---|
 | **Übersicht** | Zähler, Verteiler-Übersicht, Zuletzt erfasst, **Offene Baustellen** (Punkte ohne Stromkreis / ohne Foto / nie verifiziert) |
-| **Plan je Etage** | Zwei Modi, eine Koordinatenwelt (Meter): **Bild** (Grundriss hochladen, mit 2-Punkt-Kalibrierung auf echten Maßstab bringen, Punkte draufsetzen) oder **Zeichnen** (Rechteck-Räume ziehen/verschieben, Türen/Fenster). Layer für Elektro/Wasser/Heizung/Netzwerk/SmartHome/Leitungen |
+| **Plan je Etage** | Zwei Modi, eine Koordinatenwelt (Meter): **Bild** (Grundriss hochladen, mit 2-Punkt-Kalibrierung auf echten Maßstab bringen, Punkte draufsetzen) oder **Zeichnen** (Rechteck-Räume ziehen, Türen/Fenster setzen). Echte Symbole statt Buchstaben (Heizkörper mit Lamellen, Licht mit Strahlen, Schalter-Platte, Steckdose, Absperrventil …), **Punkte & Verteiler per Drag & Drop verschieben**, Beschriftungen werden kollisionsfrei platziert. Layer für Elektro/Wasser/Heizung/Netzwerk/SmartHome/Leitungen |
 | **Verteiler** | Sicherungskasten-Ansicht: Verteiler anlegen, Stromkreise mit FI-Gruppe, LS-Typ, Phase, Kabel – Punkte pro Kreis auflisten |
 | **Alles im Haus** | Alle Einbaupunkte mit Kategorie/Typ (Schalter, Steckdose, Licht, Abzweigdose, Absperrventil, Heizkörper, LAN, Sensor …), Montagehöhe, Variante, Status, „gesehen am“, Foto, Home-Assistant-Entity-ID, Freifeldern (Handnotizen) |
 | **Mehrere Gebäude** 🏘️ | Haupthaus, Scheune, Garage & Co. getrennt dokumentieren (Auswahl oben im Kopfbereich), am Ende per „Zusammenführen“ zu einem Anwesen verschmelzen – Etagen wechseln ins Ziel-Gebäude, nichts geht verloren |
