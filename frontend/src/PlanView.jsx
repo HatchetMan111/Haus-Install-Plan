@@ -8,7 +8,7 @@ const RUN_LAYER = { electric: 'elektro', water: 'wasser', heating: 'heizung', ne
  * Planansicht je Etage: Bildmodus (mit Kalibrierung) ODER Zeichenmodus (Rechteck-Räume).
  * Positionen immer in Metern. Layer: Elektro/Wasser/Heizung/Netzwerk/SmartHome + Leitungen.
  */
-export default function PlanView({ levels, rooms, points, runs, boards, circuits, meta, reload, openPoint, einfach = false, buildingId = null }) {
+export default function PlanView({ levels, rooms, points, runs, boards, circuits, meta, reload, openPoint, einfach = false, buildingId = null, selectedId = null }) {
   const [levelId, setLevelId] = useState(levels[0]?.id || '')
   const [layers, setLayers] = useState({ elektro: true, wasser: true, heizung: true, netzwerk: true, smarthome: true, runs: true })
   const [tool, setTool] = useState('select') // select|point|run|room|polygon|calibrate
@@ -197,6 +197,60 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
   const r = Math.max(viewBox.w, viewBox.h) * 0.022
   const font = Math.max(viewBox.w, viewBox.h) * 0.03
 
+  // --- Beschriftungen kollisionsfrei platzieren -------------------------------
+  // Raum-Namen werden zuerst reserviert; jeder Punkt bekommt die erste freie
+  // Position um sein Symbol (oben/unten/links/rechts/…) – sonst gar kein Label
+  // (Symbol bleibt anklickbar, Name steht im Drawer). Der angeklickte Punkt
+  // wird immer zuerst beschriftet. Verhindert das Text-Chaos im Grundriss.
+  const visiblePoints = level ? levelPoints.filter((p) => layers[p.category]) : []
+  const labelFs = font * 0.58
+  const placements = (() => {
+    if (!level) return []
+    const placed = []
+    const overlaps = (b) => placed.some((o) => !(b.x2 < o.x1 || b.x1 > o.x2 || b.y2 < o.y1 || b.y1 > o.y2))
+    const reserve = (cx, cy, w, h) => placed.push({ x1: cx - w / 2, x2: cx + w / 2, y1: cy - h / 2, y2: cy + h / 2 })
+    // Raum-Namen zuerst reservieren (Zeichenmodus: Rechteck-Mitte)
+    levelRooms.forEach((rm) => {
+      const rect = j(rm.rect_json, null)
+      if (rect) reserve(rect.x + rect.w / 2, rect.y + rect.h / 2, rm.name.length * font * 0.68, font * 1.3)
+    })
+    const out = []
+    const place = (p, text) => {
+      // Ehrliche Breiten-Schätzung: Systemschrift braucht ~0,72 em pro Zeichen –
+      // mit 0,60 unterschätzt man die Renderbreite und die Labels überlappen wieder.
+      const tw = text.length * labelFs * 0.72
+      const th = labelFs * 1.45
+      const gap = r * 1.1
+      const centers = [
+        [p.x_m, p.y_m - gap - th / 2],
+        [p.x_m, p.y_m + gap + th / 2],
+        [p.x_m + gap + tw / 2, p.y_m],
+        [p.x_m - gap - tw / 2, p.y_m],
+        [p.x_m + tw / 4, p.y_m - gap - th / 2],
+        [p.x_m - tw / 4, p.y_m - gap - th / 2],
+        [p.x_m + tw / 4, p.y_m + gap + th / 2],
+        [p.x_m - tw / 4, p.y_m + gap + th / 2],
+        [p.x_m, p.y_m - gap * 2.4 - th / 2],
+        [p.x_m, p.y_m + gap * 2.6 + th / 2],
+      ]
+      for (const [cx, cy] of centers) {
+        const box = { x1: cx - tw / 2, x2: cx + tw / 2, y1: cy - th / 2, y2: cy + th / 2 }
+        if (!overlaps(box) || p.id === selectedId) {
+          placed.push(box)
+          out.push({ p, text, x: cx, y: cy + labelFs * 0.38 })
+          return
+        }
+      }
+    }
+    const sorted = [...visiblePoints].sort((a, b2) => (b2.id === selectedId ? 1 : 0) - (a.id === selectedId ? 1 : 0))
+    sorted.forEach((p) => {
+      const noCircuit = p.category === 'elektro' && !p.circuit_id && p.type !== 'board'
+      const text = (p.label || '').trim() || (noCircuit ? 'ohne Kreis' : '')
+      if (text) place(p, text)
+    })
+    return out
+  })()
+
   if (!level) {
     return <div className="card empty"><div className="big">🗺️</div><p>Noch keine Etage angelegt.<br />Lege im Tab „Räume“ oder hier unten eine Etage an.</p>
       <NewLevelForm onDone={reload} buildingId={buildingId} /></div>
@@ -326,7 +380,7 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
                   <g key={rm.id}
                     onPointerDown={(e) => { if (tool === 'select') { e.stopPropagation(); const p = toSvg(e); setDragRoom({ id: rm.id, sx: p.x, sy: p.y, dx: 0, dy: 0, rect: rect0 }) } }}>
                     <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="rgba(245,158,11,.10)" stroke="#f59e0b" strokeWidth={Math.max(viewBox.w, viewBox.h) * 0.004} />
-                    <text x={rect.x + rect.w / 2} y={rect.y + rect.h / 2} textAnchor="middle" fill="#fde68a" fontSize={font} pointerEvents="none">{rm.name}</text>
+                    <text x={rect.x + rect.w / 2} y={rect.y + rect.h / 2} textAnchor="middle" fill="#fde68a" fontSize={font * 0.85} pointerEvents="none" stroke="#0b1220" strokeWidth={font * 0.16} paintOrder="stroke" strokeLinejoin="round">{rm.name}</text>
                   </g>
                 )
               })}
@@ -365,7 +419,7 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
             </g>
           ))}
 
-          {levelPoints.filter((p) => layers[p.category]).map((p) => {
+          {visiblePoints.map((p) => {
             const t = types[p.type] || {}
             const col = meta?.categories?.[p.category]?.farbe || '#fff'
             const noCircuit = p.category === 'elektro' && !p.circuit_id && p.type !== 'board'
@@ -373,10 +427,13 @@ export default function PlanView({ levels, rooms, points, runs, boards, circuits
               <g key={p.id} onClick={(e) => { e.stopPropagation(); openPoint(p) }} style={{ cursor: 'pointer' }}>
                 <circle cx={p.x_m} cy={p.y_m} r={r * (noCircuit ? 1.35 : 1.1)} fill={col} stroke={noCircuit ? '#ef4444' : '#0b1220'} strokeWidth={r * 0.22} />
                 <text x={p.x_m} y={p.y_m + font * 0.38} textAnchor="middle" fontSize={font * 0.9} fontWeight="700" fill="#0b1220" pointerEvents="none">{t.symbol || '•'}</text>
-                {(p.label || noCircuit) && <text x={p.x_m} y={p.y_m - r * 1.5} textAnchor="middle" fontSize={font * 0.75} fill="#e2e8f0" pointerEvents="none">{p.label || (noCircuit ? '⚠ ohne Kreis' : '')}</text>}
               </g>
             )
           })}
+          {placements.map(({ p, text, x, y, anchor }) => (
+            <text key={'l' + p.id} x={x} y={y} textAnchor="middle" fontSize={labelFs} fill="#e2e8f0" pointerEvents="none"
+              stroke="#0b1220" strokeWidth={labelFs * 0.22} paintOrder="stroke" strokeLinejoin="round">{text}</text>
+          ))}
         </svg>
       </div>
       <p className="muted" style={{ marginTop: 8 }}>

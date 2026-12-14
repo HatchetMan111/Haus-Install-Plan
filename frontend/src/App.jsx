@@ -79,7 +79,7 @@ export default function App() {
         {msg && <div className="msg ok">{msg}</div>}
         {err && <div className="msg err">{err}</div>}
         {tab === 'start' && <StartTab data={view} globalEmpty={data.levels.length === 0} reload={reload} flash={flash} jumpPoints={jumpPoints} setTab={setTab} />}
-        {tab === 'plan' && <PlanView {...view} buildingId={buildingSel === 'all' ? null : Number(buildingSel)} reload={reload} openPoint={openPoint} einfach={data.settings?.ui_einfach === '1'} />}
+        {tab === 'plan' && <PlanView {...view} buildingId={buildingSel === 'all' ? null : Number(buildingSel)} reload={reload} openPoint={openPoint} einfach={data.settings?.ui_einfach === '1'} selectedId={editingPoint?.id || null} />}
         {tab === 'verteiler' && <BoardsTab data={view} reload={reload} flash={flash} openPoint={openPoint} />}
         {tab === 'punkte' && <PointsTab data={view} filter={pointFilter} setFilter={setPointFilter} openPoint={openPoint} flash={flash} />}
         {tab === 'raeume' && <RoomsTab data={view} reload={reload} flash={flash} />}
