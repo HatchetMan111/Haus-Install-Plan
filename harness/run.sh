@@ -238,10 +238,14 @@ case "$1" in
       grep -E "^(dir|lvm|zfs) ${2} " "$WORK/storage.cfg" 2>/dev/null | sed 's/.*content //' | tr ',' '\n' | sed 's/^/  /'
       exit 0
     fi
-    cat <<EOF
+    _lt=100G; _lu=10G; _la=90G; _vt=100G; _vu=10G; _va=90G
+if [ "${MOCK_BIGFREE:-0}" = "1" ]; then
+  _lu=95G; _la=5G; _vt=600G; _vu=100G; _va=500G
+fi
+cat <<EOF
 Name        Type  Status  Total  Used  Available
-local       dir   active  100G   10G   90G
-local-lvm   lvm   active  100G   10G   90G
+local       dir   active  $_lt   $_lu   $_la
+local-lvm   lvm   active  $_vt   $_vu   $_va
 EOF
     ;;
 esac
@@ -267,6 +271,7 @@ run_installer() {
     env MOCK_CALLS="$CALLS" MOCK_STATE="$MOCK_STATE" INNER_MOCK="$INNER_MOCK" INNER_SRC="$INNER_SRC" \
       PATH="$MOCKBIN:$PATH" bash "$INSTALLER" "$@" > "$WORK/output.log" 2>&1 || rc=$?
   fi
+  sleep 1  # tee-Process-Substitution des Installers muss erst ins Log flushen
   cat "$WORK/output.log"
   return $rc
 }
@@ -354,6 +359,24 @@ set +e; MOCK_VM_ID=150 MOCK_VM_LINE="150 test-vm running 4096 32 1234" run_insta
 [ "$rc" -ne 0 ] && ok "Explizite VM-ID schlägt fehl (Exit $rc)" || bad "Explizite VM-ID sollte fehlschlagen"
 grep -q "bereits eine VM" "$WORK/output.log" && ok "Klare Meldung statt ERR-Abbruch" || bad "Meldung 'bereits eine VM' fehlt"
 grep -q "pct create 150" "$CALLS" && bad "pct create wurde trotz VM-ID versucht" || ok "Kein pct create bei VM-ID"
+
+
+header "11) Storage explizit (--storage local-lvm)"
+run_installer --id 190 --storage local-lvm >/dev/null
+rc=$?
+check "Installation mit --storage Exit 0" '[ "$rc" -eq 0 ]'
+grep -q "local-lvm:8" "$CALLS" && ok "Root-Disk auf local-lvm angelegt" || bad "local-lvm:8 in pct-create fehlt"
+
+header "12) Storage unbekannt (--storage gibtsnicht -> klare Meldung, kein Create)"
+set +e; run_installer --id 191 --storage gibtsnicht >/dev/null; rc=$?; set -e
+[ "$rc" -ne 0 ] && ok "Unbekannter Storage schlägt fehl (Exit $rc)" || bad "Unbekannter Storage sollte fehlschlagen"
+grep -q "nicht verfügbar" "$WORK/output.log" && ok "Meldung listet Alternativen" || bad "Fehlermeldung fehlt"
+grep -q "pct create 191" "$CALLS" && bad "pct create wurde trotz falschem Storage versucht" || ok "Kein pct create bei falschem Storage"
+
+header "13) Storage-Auto-Wahl: meiste freie GB gewinnen (local nur 5G frei)"
+set +e; MOCK_BIGFREE=1 run_installer --id 192 >/dev/null; rc=$?; set -e
+check "Auto-Wahl Installation Exit 0" '[ "$rc" -eq 0 ]'
+grep -q "local-lvm:8" "$CALLS" && ok "Auto-Wahl nimmt local-lvm (500G frei)" || bad "Auto-Wahl hat nicht den freiesten Storage genommen"
 
 header "Ergebnis"
 printf '  %d PASS, %d FAIL\n' "$pass" "$fail"

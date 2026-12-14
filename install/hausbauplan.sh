@@ -13,6 +13,7 @@
 #
 #  Optionen:
 #    --id <CTID>       Container-ID (Standard: nächste freie ID)
+#    --storage <NAME>  Storage für die Root-Disk (Standard: meiste freie GB, sonst Auswahl-Menü)
 #    --hostname <NAME> Container-Hostname (Standard: hausbauplan)
 #    --cores <N>       vCPU-Kerne (Standard: 2)
 #    --memory <MB>     RAM in MB (Standard: 2048)
@@ -42,6 +43,7 @@ CORES="$DEFAULT_CORES"
 MEMORY="$DEFAULT_MEMORY"
 DISK="$DEFAULT_DISK"
 FORCE_ID=""
+FORCE_STORAGE=""
 MODE="install"
 
 # ----------------------------------------------------------------- Farben
@@ -123,6 +125,7 @@ ${C_BOLD}Installation:${C_RESET}
 
 ${C_BOLD}Optionen:${C_RESET}
   --id <CTID>       Container-ID (Standard: nächste freie ID)
+  --storage <NAME>  Storage für die Root-Disk (Standard: meiste freie GB, sonst Auswahl-Menü)
   --hostname <NAME> Hostname (Standard: hausbauplan)
   --cores <N>       vCPU-Kerne (Standard: $DEFAULT_CORES)
   --memory <MB>     RAM in MB (Standard: $DEFAULT_MEMORY)
@@ -154,6 +157,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --)          shift ;;
     --id)        FORCE_ID="$2"; shift 2 ;;
+    --storage)   FORCE_STORAGE="$2"; shift 2 ;;
     --hostname)  CT_HOSTNAME="$2"; shift 2 ;;
     --cores)     CORES="$2"; shift 2 ;;
     --memory)    MEMORY="$2"; shift 2 ;;
@@ -440,18 +444,98 @@ else
 fi
 ok "Template bereit: $TEMPLATE"
 
-# Speicher prüfen
-# pvesm status liefert: Name Type Status Total Used Available → Status ist Spalte 3!
-STORAGE="$(pvesm status 2>/dev/null | awk 'NR>1 && $3=="active" {print $1; exit}')"
-if [ -z "$STORAGE" ]; then
-  # Fallback: Speicher mit Typ dir/lvm/zfs (kein NFS/ISO-Lager)
-  STORAGE="$(pvesm status 2>/dev/null | awk 'NR>1 && ($2=="dir" || $2=="lvm" || $2=="zfs" || $2=="zfspool") {print $1; exit}')"
-fi
-if [ -z "$STORAGE" ]; then
+# ----------------------------------------------------------------- Storage wählen
+# Die Root-Disk landet auf EINEM Storage. Live-Grube: 'local' war fast voll –
+# der Installer nahm früher einfach den ersten aktiven Storage aus der Liste.
+# Jetzt: --storage NAME gewinnt; sonst Auswahl-Menü (im Terminal) bzw.
+# automatisch der Storage mit den meisten freien GB. Kandidaten sind nur
+# aktive Container-Storages (dir/lvm/zfs/zfspool UND content rootdir/images).
+storage_free_gb() {
+  # Freier Platz in GB (ganzzahlig) für Storage $1 – pvesm gibt z. B. 90G/512M/2T aus.
+  LC_ALL=C pvesm status 2>/dev/null | awk -v n="$1" '
+    NR>1 && $1==n {
+      v=$6; mult=1
+      if (v ~ /T$/) mult=1024; else if (v ~ /M$/) mult=1/1024; else if (v ~ /K$/) mult=1/1048576
+      sub(/[KMGT]$/, "", v); printf "%d", v*mult; exit
+    }' || true
+}
+storage_candidates() {
+  # Gibt "NAME FREI_GB" je Zeile aus (unsortiert).
+  local _name _type _status _total _used _avail _content _free
+  while read -r _name _type _status _total _used _avail; do
+    [ "$_status" = "active" ] || continue
+    case "$_type" in
+      dir|lvm|zfs|zfspool) ;;
+      *) continue ;;
+    esac
+    # Container-tauglich? (content rootdir/images in der storage.cfg)
+    if [ -r /etc/pve/storage.cfg ]; then
+      _content="$(LC_ALL=C awk -v n="$_name" '
+        ($1=="dir" || $1=="lvm" || $1=="zfs" || $1=="zfspool") && $2==n {
+          for (i=1; i<=NF; i++) if ($i=="content") { print $(i+1); exit }
+        }' /etc/pve/storage.cfg)"
+      case "$_content" in
+        *rootdir*|*images*|"") ;;
+        *) continue ;;
+      esac
+    fi
+    _free="$(storage_free_gb "$_name")"
+    printf '%s %s\n' "$_name" "${_free:-0}"
+  done < <(LC_ALL=C pvesm status 2>/dev/null | tail -n +2 || true)
+}
+STORAGE_CANDIDATES="$(storage_candidates | sort -k2 -nr)"
+STORAGE_FREE=""
+if [ -n "$FORCE_STORAGE" ]; then
+  STORAGE="$FORCE_STORAGE"
+  STORAGE_FREE="$(printf '%s\n' "$STORAGE_CANDIDATES" | awk -v n="$STORAGE" '$1==n {print $2; exit}')"
+  if [ -z "$STORAGE_FREE" ] && [ -n "$STORAGE_CANDIDATES" ]; then
+    err "Storage '$STORAGE' ist nicht verfügbar oder kein Container-Storage."
+    err "Verfügbare Container-Storages (Name, freie GB):"
+    printf '%s\n' "$STORAGE_CANDIDATES" | while read -r _n _f; do err "  $_n ($_f GB frei)"; done
+    err "Beispiel: $ONE_LINER --storage local-lvm"
+    exit 1
+  fi
+elif [ -n "$STORAGE_CANDIDATES" ]; then
+  STORAGE="$(printf '%s\n' "$STORAGE_CANDIDATES" | head -n1 | awk '{print $1}')"
+  # Interaktives Menü nur im echten Terminal (Harness/Pipes laufen automatisch)
+  _count="$(printf '%s\n' "$STORAGE_CANDIDATES" | grep -c . || true)"
+  if [ "$_count" -gt 1 ] && [ -t 0 ] && [ -t 1 ]; then
+    printf '\n%sWelcher Storage soll die Root-Disk (%s GB) bekommen?%s\n' "$C_BOLD" "$DISK" "$C_RESET"
+    _i=0
+    printf '%s\n' "$STORAGE_CANDIDATES" | while read -r _n _f; do
+      _i=$((_i + 1)); printf '  %s) %s%s%s (%s GB frei)\n' "$_i" "$C_BOLD" "$_n" "$C_RESET" "$_f"
+    done
+    while true; do
+      printf 'Zahl eingeben (Enter = [%s] mit meistem Platz): ' "$(printf '%s\n' "$STORAGE_CANDIDATES" | head -n1 | awk '{print $1}')"
+      if ! read -r _choice < /dev/tty; then break; fi
+      [ -z "$_choice" ] && break
+      if printf '%s' "$_choice" | grep -qE '^[0-9]+$' && [ "$_choice" -ge 1 ] && [ "$_choice" -le "$_count" ]; then
+        STORAGE="$(printf '%s\n' "$STORAGE_CANDIDATES" | sed -n "${_choice}p" | awk '{print $1}')"
+        break
+      fi
+      warn "Bitte Zahl zwischen 1 und $_count eingeben."
+    done
+  fi
+  STORAGE_FREE="$(printf '%s\n' "$STORAGE_CANDIDATES" | awk -v n="$STORAGE" '$1==n {print $2; exit}')"
+else
   STORAGE="local-lvm"
-  warn "Kein aktiver Storage erkannt – verwende $STORAGE (bitte prüfen!)."
+  warn "Kein aktiver Container-Storage erkannt – verwende $STORAGE (bitte prüfen!)."
 fi
-ok "Verwende Storage: $STORAGE"
+# Platz-Prüfung: lieber laut abbrechen als einen CT anzulegen, der sofort vollläuft
+if [ -n "$STORAGE_FREE" ]; then
+  if [ "$STORAGE_FREE" -lt "$DISK" ]; then
+    err "Storage '$STORAGE' hat nur $STORAGE_FREE GB frei – benötigt werden ${DISK} GB (Root-Disk)."
+    err "Bitte anderen Storage wählen: $ONE_LINER --storage <NAME>"
+    err "Verfügbare Container-Storages (freie GB):"
+    printf '%s\n' "$STORAGE_CANDIDATES" | while read -r _n _f; do err "  $_n ($_f GB frei)"; done
+    exit 1
+  elif [ "$STORAGE_FREE" -lt $((DISK + 10)) ]; then
+    warn "Achtung: Auf '$STORAGE' sind nur $STORAGE_FREE GB frei (Root-Disk braucht ${DISK} GB)."
+  fi
+  ok "Verwende Storage: $STORAGE ($STORAGE_FREE GB frei, Root-Disk ${DISK} GB)"
+else
+  ok "Verwende Storage: $STORAGE (freier Platz unbekannt)"
+fi
 
 # WICHTIG (Live auf ProxSmartHome): vztmpl muss NICHT aktiviert sein!
 # pct download lädt das Template direkt in den lokalen Cache (/var/lib/vz/template/cache),
@@ -607,6 +691,7 @@ BOX_LINES=(
   "HausBauPlan ist bereit – dein Haus-Buch läuft!"
   ""
   "Container $CTID ($CT_HOSTNAME) · IP-Adresse $IP"
+  "Storage: $STORAGE (Root-Disk ${DISK} GB)"
   "Web-UI:  http://$IP:$WEB_PORT"
   ""
   "Erste Schritte (ca. 5 Minuten):"

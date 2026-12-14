@@ -9,7 +9,7 @@ Export als Obsidian-Markdown-Paket (1 Datei je Objekt, mit `[[Links]]`).
 Frontend: **React + Vite** · Backend: **Python/FastAPI + SQLite**
 · Web-UI: **http://<LXC-IP>:8145** · Basis: Debian 13 LXC (unprivilegiert, 2 vCPU / 2 GB / 8 GB)
 
-> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.1.0** · Lizenz MIT (siehe §6)
+> **Repository:** [github.com/HatchetMan111/Haus-Install-Plan](https://github.com/HatchetMan111/Haus-Install-Plan) · Version **v1.1.1** · Lizenz MIT (siehe §6)
 
 > Hintergrund: Kein vorhandenes Tool dokumentiert Verdrahtung, Sicherungskasten oder
 > Schalter-Positionen. HausBauPlan schließt genau diese Lücke und ist bewusst als
@@ -45,6 +45,9 @@ verifiziert am Ende Service, Web-UI und API.
 # Eigene Container-ID / Ressourcen
 bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --id 120 --cores 2 --memory 2048 --disk 8
 
+# Root-Disk gezielt auf einen Storage legen (z. B. wenn 'local' fast voll ist)
+bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --storage local-lvm
+
 # Aktuellen Stand aktualisieren (Code + Build, DB + Fotos bleiben erhalten)
 bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --update
 
@@ -52,6 +55,12 @@ bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --update
 bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --status
 bash -c "$(wget -qLO - .../install/hausbauplan.sh)" -- --uninstall
 ```
+
+> **Storage-Auswahl:** Ohne `--storage` zeigt der Installer im Terminal ein
+> Auswahl-Menü aller Container-Storages mit freiem Platz (Enter = meiste freie GB);
+> nicht-interaktiv wird automatisch der Storage mit den meisten freien GB gewählt.
+> Ist der gewählte Storage zu klein für die Root-Disk, bricht der Installer mit
+> einer Liste aller Alternativen ab statt einen CT anzulegen, der sofort vollläuft.
 
 > **Aufruf-Kuriosum:** `bash -c "$(wget …)" --update` schickt `--update` in `$0`.
 > Das Skript fängt das ab (`$0`-Fallback) – **beide** Varianten funktionieren:
